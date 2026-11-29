@@ -441,6 +441,641 @@ function renderPromptInspectorModalContent() {
   }
 }
 
+let activeSocialNpcId = null;
+let socialNpcMemSearch = "";
+let editingDiaryState = null; // { npcId, diaryId }
+
+function getDefaultNpcAvatarDataUrl(npc) {
+  if (npc.avatar_url) return npc.avatar_url;
+  const initials = (npc.name || "NP")
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  const hue =
+    (npc.name || "NPC").split("").reduce((acc, c) => acc + c.charCodeAt(0) * 17, 0) % 360;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="hsl(${hue}, 48%, 22%)"/>
+        <stop offset="100%" stop-color="hsl(${(hue + 40) % 360}, 55%, 10%)"/>
+      </linearGradient>
+    </defs>
+    <rect width="160" height="160" rx="80" fill="url(#g)"/>
+    <circle cx="80" cy="62" r="26" fill="rgba(255,255,255,0.16)" stroke="hsl(${hue}, 75%, 62%)" stroke-width="2"/>
+    <path d="M34,146 C38,104 54,94 80,94 C106,94 122,104 126,146 Z" fill="rgba(255,255,255,0.14)" stroke="hsl(${hue}, 75%, 62%)" stroke-width="2"/>
+    <text x="80" y="70" text-anchor="middle" fill="#ffffff" font-family="Inter, sans-serif" font-size="18" font-weight="700">${initials}</text>
+  </svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function openNpcSocialModal(initialNpcId = null) {
+  const modal = document.getElementById("npcSocialModal");
+  if (!modal || !appState) return;
+  if (initialNpcId) {
+    activeSocialNpcId = initialNpcId;
+  } else if (!activeSocialNpcId || !appState.npcs.some((n) => n.id === activeSocialNpcId)) {
+    activeSocialNpcId = appState.npcs[0]?.id || null;
+  }
+  modal.classList.add("open");
+  renderNpcSocialModalContent();
+}
+
+function closeNpcSocialModal() {
+  const modal = document.getElementById("npcSocialModal");
+  if (modal) modal.classList.remove("open");
+}
+
+function renderNpcSocialModalContent() {
+  const container = document.getElementById("npcSocialModalBody");
+  const badge = document.getElementById("npcModalCountBadge");
+  if (!container || !appState) return;
+
+  const { npcs, world, characterVisualDescriptions, npcMemoryRankings, voicePresets } = appState;
+  const v = world.tracked_variables;
+  if (badge) {
+    const presentCount = npcs.filter((n) => n.location_state.is_present).length;
+    badge.textContent = `${npcs.length} Characters (${presentCount} In Scene · ${npcs.length - presentCount} Off-Screen)`;
+  }
+
+  if (!activeSocialNpcId && npcs.length > 0) {
+    activeSocialNpcId = npcs[0].id;
+  }
+  const activeNpc = npcs.find((n) => n.id === activeSocialNpcId) || npcs[0] || null;
+
+  const renderRosterItem = (npc) => {
+    const isSel = activeNpc && npc.id === activeNpc.id;
+    const avatarSrc = getDefaultNpcAvatarDataUrl(npc);
+    const isPres = npc.location_state.is_present;
+    return `
+      <div class="npc-social-card-item ${isSel ? "active" : ""}" data-social-npc="${npc.id}">
+        <img class="npc-avatar-thumb" src="${avatarSrc}" alt="${npc.name}" />
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <strong style="font-size:13px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${npc.name}</strong>
+            <span class="badge ${isPres ? "badge-emerald" : "badge-purple"}" style="font-size:10px;padding:1px 6px;">${isPres ? "🟢 Scene" : "🟣 Off"}</span>
+          </div>
+          <div class="small-muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">🎭 ${npc.faceclaim} · ${npc.age}y</div>
+          <div class="small-muted" style="font-size:11px;color:var(--text-muted);">🧠 ${npc.memories.length} mems · 📔 ${(npc.diary_entries || []).length} diaries</div>
+        </div>
+      </div>
+    `;
+  };
+
+  let mainHtml = `<div class="small-muted" style="padding:30px;">No NPCs exist in this World Card yet. Click "+ Spawn New Character" on the left to add one.</div>`;
+
+  if (activeNpc) {
+    const avatarSrc = getDefaultNpcAvatarDataUrl(activeNpc);
+    const detailedVisualLine =
+      characterVisualDescriptions?.[activeNpc.id] ||
+      buildClientDetailedVisualLine(activeNpc, v.micro_location);
+    const rawHb = activeNpc.physical?.height_build || "";
+    const hbParts = rawHb.split(",").map((s) => s.trim()).filter(Boolean);
+    const qualHeight = hbParts[0] || "average height";
+    const qualWeight = hbParts.slice(1).join(", ") || rawHb || "average build";
+
+    const rankedMems = npcMemoryRankings?.[activeNpc.id] || activeNpc.memories.map((m) => ({
+      memory: m,
+      hybridScore: 1.0,
+      cosineScore: 1.0,
+      bm25Score: 1.0,
+      isInjected: true,
+    }));
+
+    const qLower = socialNpcMemSearch.trim().toLowerCase();
+    const filteredRankedMems = qLower
+      ? rankedMems.filter(
+          (r) =>
+            r.memory.content.toLowerCase().includes(qLower) ||
+            (r.memory.tags || []).some((t) => t.toLowerCase().includes(qLower)) ||
+            (r.memory.datetime || "").toLowerCase().includes(qLower)
+        )
+      : rankedMems;
+
+    const injectedCount = rankedMems.filter((r) => r.isInjected).length;
+    const diaries = [...(activeNpc.diary_entries || [])].reverse();
+    const vc = activeNpc.voice_config || {
+      provider: "piper",
+      voice_id: "piper_en_US-lessac-high",
+      pitch: 1.0,
+      speed: 1.0,
+    };
+
+    mainHtml = `
+      <!-- SOCIAL PROFILE HEADER BANNER -->
+      <div class="npc-profile-banner">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <img class="npc-profile-avatar-large" src="${avatarSrc}" alt="${activeNpc.name}" />
+          <div style="display:flex;gap:5px;">
+            <label style="cursor:pointer;font-size:11px;padding:4px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--border-strong);color:var(--text-primary);" title="Upload a custom image file for this character's avatar">
+              📤 Upload
+              <input type="file" id="socialAvatarFileInput" accept="image/*" style="display:none;" />
+            </label>
+            <button id="btnSocialGenAvatar" class="btn-emerald" style="font-size:11px;padding:4px 8px;" title="Generate character portrait using Graydient/fal/Comfy or stylized portrait">🎨 Generate</button>
+          </div>
+        </div>
+
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0;font-size:21px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:10px;">
+                ${activeNpc.name}
+                <span class="badge ${activeNpc.location_state.is_present ? "badge-emerald" : "badge-purple"}">
+                  ${activeNpc.location_state.is_present ? "🟢 In Scene" : "🟣 Off-Screen"} · 📍 ${activeNpc.location_state.current_location}
+                </span>
+              </h2>
+              <div style="font-size:13px;color:var(--accent-hover);margin-top:3px;">
+                🎭 Portrayed by <strong>${activeNpc.faceclaim}</strong> · ${activeNpc.age} years old · ${activeNpc.gender}
+              </div>
+            </div>
+            <button id="btnSocialPreviewVoice" style="font-size:12px;padding:5px 11px;">🔊 Speak Sample Line</button>
+          </div>
+
+          <div style="background:rgba(0,0,0,0.35);padding:10px 13px;border-radius:8px;border:1px solid var(--border);font-size:13px;line-height:1.5;">
+            <div><strong>Bio:</strong> ${activeNpc.psychology.bio} ${activeNpc.psychology.personality || ""}</div>
+            <div style="margin-top:5px;color:#fbbf24;"><strong>🎯 Private Agenda:</strong> ${activeNpc.psychology.private_agenda}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 1: DETAILED TXT2IMG VISUAL DESCRIPTION & PHYSICAL ATTRIBUTES -->
+      <div class="panel-card" style="gap:10px;">
+        <div class="panel-title">
+          <span>📸 Detailed txt2img Visual Description</span>
+          <span class="badge badge-emerald">Locked 3D Scene &amp; Garment State</span>
+        </div>
+        <div class="mono" style="padding:11px 13px;border-radius:8px;background:rgba(16,185,129,0.07);border:1px solid rgba(16,185,129,0.28);font-size:12px;line-height:1.55;color:var(--text-primary);user-select:all;">${detailedVisualLine}</div>
+
+        <div class="npc-attr-grid">
+          <div class="npc-attr-cell"><span class="small-muted">Portrayed by:</span><br/><strong>${activeNpc.faceclaim}</strong></div>
+          <div class="npc-attr-cell"><span class="small-muted">Skin Color:</span><br/><strong>${activeNpc.ethnicity || "fair skin"}</strong></div>
+          <div class="npc-attr-cell"><span class="small-muted">Height:</span><br/><strong>${qualHeight}</strong></div>
+          <div class="npc-attr-cell"><span class="small-muted">Weight/Build:</span><br/><strong>${qualWeight}</strong></div>
+          <div class="npc-attr-cell"><span class="small-muted">Hair:</span><br/><strong>${activeNpc.physical?.hair || "natural"}</strong></div>
+          <div class="npc-attr-cell"><span class="small-muted">Facial Features:</span><br/><strong>${activeNpc.physical?.facial_features || activeNpc.physical?.eyes || "distinctive"}</strong></div>
+        </div>
+
+        <div style="font-size:12.5px;background:var(--surface-1);padding:10px 12px;border-radius:8px;border:1px solid var(--border);">
+          <div><strong>👗 Clothes (Size, Make, Color, Pattern, Fabric):</strong></div>
+          <ul style="margin:4px 0 8px 18px;padding:0;">
+            ${(activeNpc.visual_state?.garments || []).map((g) => `<li>${g}</li>`).join("") || "<li>None</li>"}
+          </ul>
+          <div><strong>🎒 Accessories:</strong> ${(activeNpc.visual_state?.accessories || []).join("; ") || "none"}</div>
+          <div style="margin-top:4px;"><strong>📍 3D Position in Scene:</strong> ${activeNpc.visual_state?.current_position || "in scene"}</div>
+        </div>
+      </div>
+
+      <!-- SECTION 2: HYBRID VECTOR + BM25 MEMORY BROWSER (TURN 10,000+ RECALL) -->
+      <div class="panel-card" style="gap:10px;">
+        <div class="panel-title">
+          <span>🧠 Segregated Memory Browser (128-Dim Vector Cosine + Okapi BM25 Hybrid Search)</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="badge badge-emerald" title="Strictly Top 5-7 relevant memories are injected into Slot [4] to prevent context bloat">
+              🎯 ${injectedCount} / ${activeNpc.memories.length} Injected (Top 5–7 Cap)
+            </span>
+            <button id="btnSocialAddMem" class="btn-emerald" style="font-size:11.5px;padding:4px 10px;">+ Add Memory</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="socialMemSearchInput" value="${socialNpcMemSearch.replace(/"/g, "&quot;")}" placeholder="🔍 Semantic / keyword search across ${activeNpc.name}'s memories (scales to Turn 10,000+)..." style="flex:1;font-size:12.5px;" />
+          ${socialNpcMemSearch ? `<button id="btnSocialClearMemSearch" style="font-size:11.5px;padding:5px 10px;">✕ Clear</button>` : ""}
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;max-height:310px;overflow-y:auto;padding-right:4px;">
+          ${
+            filteredRankedMems.length
+              ? filteredRankedMems
+                  .map((item) => {
+                    const m = item.memory;
+                    const isEditingThisMem =
+                      editingNpcMemoryState &&
+                      editingNpcMemoryState.npcId === activeNpc.id &&
+                      editingNpcMemoryState.memoryId === m.id;
+                    if (isEditingThisMem) {
+                      return `
+                        <div style="padding:10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--accent);display:flex;flex-direction:column;gap:6px;">
+                          <div class="form-grid-2">
+                            <div>
+                              <label class="field-label">Datetime</label>
+                              <input class="social-edit-mem-dt" value="${(m.datetime || "").replace(/"/g, "&quot;")}" style="width:100%;font-size:12px;" />
+                            </div>
+                            <div>
+                              <label class="field-label">Tags (comma-separated)</label>
+                              <input class="social-edit-mem-tags" value="${(m.tags || []).join(", ").replace(/"/g, "&quot;")}" style="width:100%;font-size:12px;" />
+                            </div>
+                          </div>
+                          <textarea class="social-edit-mem-content" rows="2" style="width:100%;font-size:12.5px;">${m.content}</textarea>
+                          <div style="display:flex;gap:6px;">
+                            <button class="btn-emerald btn-social-save-mem" data-mid="${m.id}" style="font-size:11.5px;padding:4px 10px;">💾 Save &amp; Re-Embed Vector</button>
+                            <button class="btn-social-cancel-mem" style="font-size:11.5px;padding:4px 10px;">Cancel</button>
+                          </div>
+                        </div>
+                      `;
+                    }
+                    return `
+                      <div style="padding:10px 12px;border-radius:8px;background:var(--surface-1);border-left:3px solid ${item.isInjected ? "var(--accent)" : "#64748b"};border-top:1px solid var(--border);border-right:1px solid var(--border);border-bottom:1px solid var(--border);">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <strong style="font-size:12px;color:var(--text-primary);">[${m.datetime}]</strong>
+                            <span class="badge ${item.isInjected ? "badge-emerald" : ""}" style="font-size:10px;padding:1px 6px;">
+                              ${item.isInjected ? "✅ INJECTED (Top 5–7)" : "🗄️ VECTOR ARCHIVE"}
+                            </span>
+                            <span class="mono small-muted" style="font-size:10.5px;">Hybrid: ${item.hybridScore} (Cos: ${item.cosineScore} · BM25: ${item.bm25Score})</span>
+                          </div>
+                          <div style="display:flex;gap:4px;">
+                            <button class="btn-social-edit-mem" data-mid="${m.id}" style="padding:2px 7px;font-size:11px;">✏️ Edit</button>
+                            <button class="btn-social-del-mem" data-mid="${m.id}" style="padding:2px 7px;font-size:11px;color:#f87171;">🗑️</button>
+                          </div>
+                        </div>
+                        <div style="font-size:13px;line-height:1.48;color:var(--text-primary);">"${m.content}"</div>
+                        <div class="small-muted" style="font-size:11px;margin-top:4px;">🏷️ Tags: ${(m.tags || []).join(", ")}</div>
+                      </div>
+                    `;
+                  })
+                  .join("")
+              : `<div class="small-muted">No matching memories found.</div>`
+          }
+        </div>
+      </div>
+
+      <!-- SECTION 3: PERSONAL DIARY ENTRIES (GENERATE / EDIT / DELETE) -->
+      <div class="panel-card" style="gap:10px;">
+        <div class="panel-title">
+          <span>📔 Personal 1st-Person Diary Entries (${diaries.length})</span>
+          <button id="btnSocialGenerateDiary" class="btn-emerald" style="font-size:12px;padding:5px 12px;">✨ Generate New Diary Entry</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          ${
+            diaries.length
+              ? diaries
+                  .map((d) => {
+                    const isEditingDiary =
+                      editingDiaryState &&
+                      editingDiaryState.npcId === activeNpc.id &&
+                      editingDiaryState.diaryId === d.id;
+                    if (isEditingDiary) {
+                      return `
+                        <div style="padding:12px;border-radius:8px;background:var(--surface-2);border:1px solid var(--accent);display:flex;flex-direction:column;gap:8px;">
+                          <div class="form-grid-3">
+                            <div>
+                              <label class="field-label">Diary Title</label>
+                              <input class="social-edit-diary-title" value="${(d.title || "").replace(/"/g, "&quot;")}" style="width:100%;font-size:12px;" />
+                            </div>
+                            <div>
+                              <label class="field-label">Mood</label>
+                              <input class="social-edit-diary-mood" value="${(d.mood || "").replace(/"/g, "&quot;")}" style="width:100%;font-size:12px;" />
+                            </div>
+                            <div>
+                              <label class="field-label">In-Game Date</label>
+                              <input class="social-edit-diary-date" value="${(d.ingame_date || "").replace(/"/g, "&quot;")}" style="width:100%;font-size:12px;" />
+                            </div>
+                          </div>
+                          <textarea class="social-edit-diary-content" rows="4" style="width:100%;font-size:12.5px;">${d.content}</textarea>
+                          <div style="display:flex;gap:6px;">
+                            <button class="btn-emerald btn-social-save-diary" data-did="${d.id}" style="font-size:11.5px;padding:4px 10px;">💾 Save Diary Entry</button>
+                            <button class="btn-social-cancel-diary" style="font-size:11.5px;padding:4px 10px;">Cancel</button>
+                          </div>
+                        </div>
+                      `;
+                    }
+                    return `
+                      <div style="padding:12px 14px;border-radius:8px;background:var(--surface-1);border-left:3px solid #f59e0b;border-top:1px solid var(--border);border-right:1px solid var(--border);border-bottom:1px solid var(--border);">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                          <div>
+                            <strong style="font-size:13.5px;color:var(--text-primary);">📖 ${d.title}</strong>
+                            <span class="badge badge-amber" style="margin-left:6px;">Mood: ${d.mood}</span>
+                            <span class="small-muted" style="margin-left:6px;">🕛 ${d.ingame_date}</span>
+                          </div>
+                          <div style="display:flex;gap:5px;">
+                            <button class="btn-social-speak-diary" data-did="${d.id}" style="padding:3px 8px;font-size:11px;">🔊 Read</button>
+                            <button class="btn-social-edit-diary" data-did="${d.id}" style="padding:3px 8px;font-size:11px;">✏️ Edit</button>
+                            <button class="btn-social-del-diary" data-did="${d.id}" style="padding:3px 8px;font-size:11px;color:#f87171;">🗑️ Delete</button>
+                          </div>
+                        </div>
+                        <div style="font-size:13px;line-height:1.55;font-style:italic;color:var(--text-primary);white-space:pre-wrap;">"${d.content}"</div>
+                      </div>
+                    `;
+                  })
+                  .join("")
+              : `<div class="small-muted">No diary entries recorded for ${activeNpc.name} yet. Click "✨ Generate New Diary Entry" above to synthesize a 1st-person reflection from their memories.</div>`
+          }
+        </div>
+      </div>
+
+      <!-- SECTION 4: INDIVIDUAL PIPER / INWORLD VOICE CONFIG -->
+      <div class="panel-card" style="gap:8px;">
+        <div class="panel-title"><span>🔊 Individual Character Voice (Local Piper Neural TTS / Inworld)</span></div>
+        <div style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end;">
+          <div>
+            <label class="field-label">Voice Model</label>
+            <select id="socialVoicePresetSel" style="width:100%;font-size:12px;">
+              ${(voicePresets || [])
+                .map(
+                  (p) =>
+                    `<option value="${p.id}" data-provider="${p.provider}" ${
+                      vc.voice_id === p.id ? "selected" : ""
+                    }>[${p.provider.toUpperCase()}] ${p.label}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Pitch</label>
+            <input id="socialVoicePitch" type="number" step="0.05" min="0.5" max="1.5" value="${vc.pitch ?? 1.0}" style="width:100%;font-size:12px;" />
+          </div>
+          <div>
+            <label class="field-label">Speed</label>
+            <input id="socialVoiceSpeed" type="number" step="0.05" min="0.5" max="1.5" value="${vc.speed ?? 1.0}" style="width:100%;font-size:12px;" />
+          </div>
+          <button id="btnSocialSaveVoice" class="btn-emerald" style="font-size:12px;padding:6px 12px;">💾 Save Voice</button>
+        </div>
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    <div class="npc-social-sidebar">
+      <div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:12.5px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.05em;">Character Directory</strong>
+        <button id="btnSocialSpawnNpc" class="btn-emerald" style="font-size:11px;padding:3px 8px;">+ New NPC</button>
+      </div>
+      <div class="npc-social-roster">
+        ${npcs.map(renderRosterItem).join("")}
+      </div>
+    </div>
+    <div class="npc-social-main">
+      ${mainHtml}
+    </div>
+  `;
+
+  // Bind sidebar roster clicks
+  container.querySelectorAll(".npc-social-card-item[data-social-npc]").forEach((el) => {
+    el.addEventListener("click", () => {
+      activeSocialNpcId = el.getAttribute("data-social-npc");
+      editingNpcMemoryState = null;
+      editingDiaryState = null;
+      renderNpcSocialModalContent();
+    });
+  });
+
+  // Bind Spawn New NPC
+  const btnSpawn = document.getElementById("btnSocialSpawnNpc");
+  if (btnSpawn) {
+    btnSpawn.addEventListener("click", async () => {
+      const name = prompt("Enter New Character Full Name:", "Sirius Black");
+      if (!name) return;
+      const faceclaim = prompt("Enter Mandatory Real Actor Faceclaim:", "Gary Oldman") || "Gary Oldman";
+      appState = await api("/api/npc/crud", "POST", {
+        action: "create",
+        npc: {
+          name,
+          age: 31,
+          gender: "male",
+          faceclaim,
+          location_state: {
+            current_location: appState.world.tracked_variables.micro_location,
+            is_present: true,
+          },
+        },
+      });
+      activeSocialNpcId = appState.npcs.at(-1)?.id || activeSocialNpcId;
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  }
+
+  if (!activeNpc) return;
+
+  // Bind Avatar Upload
+  const fileInput = document.getElementById("socialAvatarFileInput");
+  if (fileInput) {
+    fileInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const resp = await api("/api/npc/avatar", "POST", {
+          npcId: activeNpc.id,
+          dataUrl: reader.result,
+        });
+        appState = resp.state;
+        setStatus(`📸 Updated profile picture for ${activeNpc.name}`);
+        renderAll();
+        renderNpcSocialModalContent();
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Bind Avatar Generation
+  const btnGenAvatar = document.getElementById("btnSocialGenAvatar");
+  if (btnGenAvatar) {
+    btnGenAvatar.addEventListener("click", async () => {
+      btnGenAvatar.textContent = "⏳ Rendering...";
+      const resp = await api("/api/npc/avatar", "POST", { npcId: activeNpc.id });
+      appState = resp.state;
+      setStatus(`🎨 Generated profile portrait for ${activeNpc.name} (${resp.usedProvider})`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  }
+
+  // Bind Speak Sample Line
+  const btnPreviewVoice = document.getElementById("btnSocialPreviewVoice");
+  if (btnPreviewVoice) {
+    btnPreviewVoice.addEventListener("click", () => {
+      speakTextWithVoiceConfig(
+        `Hello, I am ${activeNpc.name}. ${activeNpc.psychology.private_agenda}`,
+        activeNpc.voice_config,
+        activeNpc.name
+      );
+    });
+  }
+
+  // Bind Memory Search
+  const memSearchInput = document.getElementById("socialMemSearchInput");
+  if (memSearchInput) {
+    memSearchInput.addEventListener("input", (e) => {
+      socialNpcMemSearch = e.target.value;
+      renderNpcSocialModalContent();
+      const el = document.getElementById("socialMemSearchInput");
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    });
+  }
+  const btnClearMemSearch = document.getElementById("btnSocialClearMemSearch");
+  if (btnClearMemSearch) {
+    btnClearMemSearch.addEventListener("click", () => {
+      socialNpcMemSearch = "";
+      renderNpcSocialModalContent();
+    });
+  }
+
+  // Bind Add Memory
+  const btnAddMem = document.getElementById("btnSocialAddMem");
+  if (btnAddMem) {
+    btnAddMem.addEventListener("click", async () => {
+      const content = prompt(`New 1st-person memory for ${activeNpc.name}:`);
+      if (!content || !content.trim()) return;
+      const tags = prompt("Memory tags (comma-separated):", `${appState.world.protagonist.name}, ${appState.world.tracked_variables.micro_location}`) || "memory";
+      appState = await api("/api/npc/memory/add", "POST", {
+        npcId: activeNpc.id,
+        content: content.trim(),
+        tags_text: tags,
+      });
+      setStatus(`🧠 Added & vectorized new memory for ${activeNpc.name}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  }
+
+  // Bind Edit/Save/Delete Memory
+  container.querySelectorAll(".btn-social-edit-mem").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingNpcMemoryState = {
+        npcId: activeNpc.id,
+        memoryId: Number(btn.getAttribute("data-mid")),
+      };
+      renderNpcSocialModalContent();
+    });
+  });
+  container.querySelectorAll(".btn-social-cancel-mem").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingNpcMemoryState = null;
+      renderNpcSocialModalContent();
+    });
+  });
+  container.querySelectorAll(".btn-social-save-mem").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mid = Number(btn.getAttribute("data-mid"));
+      const dt = container.querySelector(".social-edit-mem-dt")?.value || "";
+      const tags = container.querySelector(".social-edit-mem-tags")?.value || "";
+      const content = container.querySelector(".social-edit-mem-content")?.value || "";
+      appState = await api("/api/npc/memory/update", "POST", {
+        npcId: activeNpc.id,
+        memoryId: mid,
+        datetime: dt,
+        tags_text: tags,
+        content,
+      });
+      editingNpcMemoryState = null;
+      setStatus(`💾 Updated & re-embedded memory #${mid}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  });
+  container.querySelectorAll(".btn-social-del-mem").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mid = Number(btn.getAttribute("data-mid"));
+      appState = await api("/api/npc/memory/delete", "POST", {
+        npcId: activeNpc.id,
+        memoryId: mid,
+      });
+      setStatus(`🗑️ Deleted memory #${mid}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  });
+
+  // Bind Generate / Edit / Delete Diary Entry
+  const btnGenDiary = document.getElementById("btnSocialGenerateDiary");
+  if (btnGenDiary) {
+    btnGenDiary.addEventListener("click", async () => {
+      btnGenDiary.textContent = "⏳ Writing 1st-Person Diary...";
+      btnGenDiary.disabled = true;
+      appState = await api("/api/npc/diary/generate", "POST", { npcId: activeNpc.id });
+      setStatus(`📔 Generated new 1st-person diary entry for ${activeNpc.name}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  }
+
+  container.querySelectorAll(".btn-social-speak-diary").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const did = Number(btn.getAttribute("data-did"));
+      const d = (activeNpc.diary_entries || []).find((x) => x.id === did);
+      if (d) speakTextWithVoiceConfig(d.content, activeNpc.voice_config, activeNpc.name);
+    });
+  });
+
+  container.querySelectorAll(".btn-social-edit-diary").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingDiaryState = {
+        npcId: activeNpc.id,
+        diaryId: Number(btn.getAttribute("data-did")),
+      };
+      renderNpcSocialModalContent();
+    });
+  });
+
+  container.querySelectorAll(".btn-social-cancel-diary").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      editingDiaryState = null;
+      renderNpcSocialModalContent();
+    });
+  });
+
+  container.querySelectorAll(".btn-social-save-diary").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const did = Number(btn.getAttribute("data-did"));
+      const title = container.querySelector(".social-edit-diary-title")?.value || "";
+      const mood = container.querySelector(".social-edit-diary-mood")?.value || "";
+      const ingame_date = container.querySelector(".social-edit-diary-date")?.value || "";
+      const content = container.querySelector(".social-edit-diary-content")?.value || "";
+      appState = await api("/api/npc/diary/update", "POST", {
+        npcId: activeNpc.id,
+        diaryId: did,
+        title,
+        mood,
+        ingame_date,
+        content,
+      });
+      editingDiaryState = null;
+      setStatus(`💾 Saved diary entry #${did} for ${activeNpc.name}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  });
+
+  container.querySelectorAll(".btn-social-del-diary").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const did = Number(btn.getAttribute("data-did"));
+      appState = await api("/api/npc/diary/delete", "POST", {
+        npcId: activeNpc.id,
+        diaryId: did,
+      });
+      setStatus(`🗑️ Deleted diary entry #${did}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  });
+
+  // Bind Save Voice
+  const btnSaveVoice = document.getElementById("btnSocialSaveVoice");
+  if (btnSaveVoice) {
+    btnSaveVoice.addEventListener("click", async () => {
+      const sel = document.getElementById("socialVoicePresetSel");
+      const opt = sel.options[sel.selectedIndex];
+      const voice_config = {
+        provider: opt.getAttribute("data-provider") || "piper",
+        voice_id: sel.value,
+        pitch: Number(document.getElementById("socialVoicePitch").value || 1.0),
+        speed: Number(document.getElementById("socialVoiceSpeed").value || 1.0),
+      };
+      appState = await api("/api/npc/voice", "POST", {
+        npcId: activeNpc.id,
+        voice_config,
+      });
+      setStatus(`🔊 Saved voice preset for ${activeNpc.name}`);
+      renderAll();
+      renderNpcSocialModalContent();
+    });
+  }
+}
+
 function buildClientDetailedVisualLine(char, microLocation) {
   const isNpc = Boolean(char.physical);
   const rawHb = isNpc ? char.physical.height_build : char.height_build || "";
@@ -505,14 +1140,17 @@ function renderVisualNovelView(vp) {
           <button id="btnVnRegenImage" style="padding:5px 10px;font-size:12px;" title="Generate / Re-render full-scene background image on the fly">
             🎨 Render Scene Image
           </button>
+          <button id="btnVnNpcNetwork" class="btn-emerald" style="padding:5px 10px;font-size:12px;" title="Open Social-Network Character Inspector (Profiles, Avatars, Hybrid Memories, Diaries)">
+            👥 NPC Network (${npcs.length})
+          </button>
           <button id="btnVnInspectPrompt" style="padding:5px 10px;font-size:12px;" title="Inspect exactly what was sent and withheld from the LLM">
             🔍 Inspect Prompt
           </button>
           <button id="btnVnBacklog" style="padding:5px 10px;font-size:12px;">
             💬 History (${chatHistory.length})
           </button>
-          <button id="btnVnInspector" class="btn-emerald" style="padding:5px 11px;font-size:12px;">
-            🗂️ World &amp; NPC Inspector
+          <button id="btnVnInspector" style="padding:5px 11px;font-size:12px;">
+            🗂️ World Inspector
           </button>
           <button id="btnVnToggleUi" style="padding:5px 9px;font-size:12px;" title="Hide/Show UI to view full-screen artwork">
             ${vnUiHidden ? "👁️ Show UI" : "👁️"}
@@ -706,6 +1344,10 @@ function renderVisualNovelView(vp) {
     }
     setStatus(`🎨 ${resp.reason}`);
     renderAll();
+  });
+
+  document.getElementById("btnVnNpcNetwork").addEventListener("click", () => {
+    openNpcSocialModal();
   });
 
   document.getElementById("btnVnInspectPrompt").addEventListener("click", () => {
@@ -2314,7 +2956,10 @@ function renderConnectionsView(vp) {
       </div>
 
       <div class="panel-card">
-        <div class="panel-title"><span>2. Visual Novel Scene Renderer (Graydient AI, fal.ai, Local ComfyUI)</span></div>
+        <div class="panel-title">
+          <span>2. Visual Novel Scene &amp; Portrait Renderer (Graydient AI v3 Workflows, fal.ai, Local ComfyUI)</span>
+          <button id="btnFetchGraydientWorkflows" style="font-size:11.5px;padding:4px 10px;">🔄 Fetch My Graydient txt2img Workflows</button>
+        </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Active txt2img Provider</label>
@@ -2327,12 +2972,23 @@ function renderConnectionsView(vp) {
           </div>
           <div>
             <label class="field-label">Graydient / fal.ai API Key</label>
-            <input id="inputImageApiKey" type="password" placeholder="Enter Graydient or fal.ai API key..." style="width:100%;" />
+            <input id="inputImageApiKey" type="password" placeholder="Enter Graydient Bearer Token or fal.ai Key..." style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">Workflow Slug / Endpoint / Comfy URL</label>
-            <input id="inputImageEndpoint" value="${ps.graydientWorkflow || ps.falEndpoint || "flux-dev"}" style="width:100%;" />
+            <label class="field-label">Graydient txt2img Workflow Preset</label>
+            <select id="selGraydientWorkflow" style="width:100%;">
+              ${(appState.graydientWorkflows || [])
+                .map(
+                  (wf) =>
+                    `<option value="${wf.slug}" ${(ps.graydientWorkflow || "flux-dev") === wf.slug ? "selected" : ""}>/${wf.slug} — ${wf.name}</option>`
+                )
+                .join("")}
+            </select>
           </div>
+        </div>
+        <div style="margin-top:8px;">
+          <label class="field-label">Custom Workflow Slug / fal.ai Endpoint / Local ComfyUI Base URL</label>
+          <input id="inputImageEndpoint" value="${ps.graydientWorkflow || ps.falEndpoint || "flux-dev"}" placeholder="e.g. flux-dev, juggernaut-xl, fal-ai/flux-pro, or http://127.0.0.1:8188" style="width:100%;" />
         </div>
       </div>
 
@@ -2360,6 +3016,29 @@ function renderConnectionsView(vp) {
       </div>
     </div>
   `;
+
+  const selGrayWf = document.getElementById("selGraydientWorkflow");
+  if (selGrayWf) {
+    selGrayWf.addEventListener("change", () => {
+      document.getElementById("inputImageEndpoint").value = selGrayWf.value;
+    });
+  }
+
+  const btnFetchGrayWf = document.getElementById("btnFetchGraydientWorkflows");
+  if (btnFetchGrayWf) {
+    btnFetchGrayWf.addEventListener("click", async () => {
+      btnFetchGrayWf.textContent = "⏳ Fetching from Graydient v3 API...";
+      const keyVal = document.getElementById("inputImageApiKey").value.trim();
+      const resp = await api("/api/graydient/workflows", "POST", { apiKey: keyVal });
+      appState = resp.state;
+      setStatus(
+        `🎨 Loaded ${resp.workflows.length} Graydient txt2img workflows (${
+          resp.source === "live_api" ? "Live Graydient Account API" : "Curated v3 Catalog"
+        })`
+      );
+      renderAll();
+    });
+  }
 
   document.getElementById("btnSaveProviders").addEventListener("click", async () => {
     defaultTtsEngine = document.getElementById("selTtsEngine").value;
@@ -2461,6 +3140,11 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btnCloseDrawer").addEventListener("click", closeInspectorDrawer);
 
+  document.getElementById("btnCloseNpcSocialModal").addEventListener("click", closeNpcSocialModal);
+  document.getElementById("npcSocialModal").addEventListener("click", (e) => {
+    if (e.target.id === "npcSocialModal") closeNpcSocialModal();
+  });
+
   document.getElementById("btnClosePromptModal").addEventListener("click", closePromptInspectorModal);
   document.getElementById("promptInspectorModal").addEventListener("click", (e) => {
     if (e.target.id === "promptInspectorModal") closePromptInspectorModal();
@@ -2485,9 +3169,14 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   document.querySelectorAll(".drawer-tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      const tab = btn.getAttribute("data-dtab");
+      if (tab === "npcs") {
+        openNpcSocialModal();
+        return;
+      }
       document.querySelectorAll(".drawer-tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      activeDrawerTab = btn.getAttribute("data-dtab");
+      activeDrawerTab = tab;
       const body = document.getElementById("inspectorDrawerBody");
       if (body) body.scrollTop = 0;
       renderInspectorDrawer();

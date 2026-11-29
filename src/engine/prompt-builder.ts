@@ -1,5 +1,6 @@
 import type { ChatTurn, NPCCard, NPCMemory, ProtagonistSheet, WorldCard, WorldEvent } from "../types/index.ts";
 import { evaluateLorebooksForTurn } from "./lorebook-engine.ts";
+import { rankNpcMemoriesHybrid } from "./vector-memory.ts";
 
 export interface PromptStackConfig {
   systemPromptTemplate: string;
@@ -38,30 +39,28 @@ export function formatCharacterVisualLine(
 }
 
 /**
- * Selects only the relevant private memories for a specific present NPC
- * (Knowledge-segregated: NPCs never see other NPCs' private memories).
+ * Selects strictly the Top 5–7 relevant private memories for a specific present NPC
+ * using Hybrid Vector Cosine Similarity + Okapi BM25 + Tag + Recency ranking
+ * (Knowledge-segregated: NPCs never see other NPCs' private memories, and recall works at Turn 10,000+).
  */
 export function selectRelevantNpcMemories(
   npc: NPCCard,
   queryTags: string[],
-  maxMemories = 6
+  maxMemories = 6,
+  queryContextText = ""
 ): NPCMemory[] {
   if (!npc.memories.length) return [];
-  const normalizedTags = new Set(queryTags.map((t) => t.toLowerCase()));
-
-  const scored = npc.memories.map((mem, idx) => {
-    const tagHits = mem.tags.filter((t) =>
-      normalizedTags.has(t.toLowerCase()) ||
-      queryTags.some((q) => mem.content.toLowerCase().includes(q.toLowerCase()))
-    ).length;
-    const recencyScore = idx / Math.max(1, npc.memories.length);
-    return { mem, score: tagHits * 2 + recencyScore };
+  const ranked = rankNpcMemoriesHybrid({
+    memories: npc.memories,
+    queryText: `${queryContextText} ${queryTags.join(" ")}`.trim(),
+    queryTags,
+    minInjected: 5,
+    maxInjected: Math.max(5, Math.min(7, maxMemories)),
   });
-
-  return scored
-    .sort((a, b) => b.score - a.score)
-    .slice(0, maxMemories)
-    .map((s) => s.mem);
+  return ranked
+    .filter((r) => r.isInjected)
+    .sort((a, b) => a.memory.id - b.memory.id)
+    .map((r) => r.memory);
 }
 
 /**
@@ -119,7 +118,15 @@ export function buildPromptStack(params: {
         }`
       : "";
 
-  // [4] PRESENT NPCs INJECTION (Bio + Core Rollups + Latest Diary Reflection + Segregated Memories)
+  const queryContextText = [
+    config.currentUserInput ?? "",
+    world.tracked_variables.micro_location,
+    ...chatHistory.slice(-2).flatMap((t) => [t.user_input, t.assistant_prose]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  // [4] PRESENT NPCs INJECTION (Bio + Core Rollups + Latest Diary Reflection + Top 5–7 Hybrid-Retrieved Memories)
   const slot4PresentNpcs = presentNpcs.length
     ? `# 👥 Present NPCs in Scene (Segregated Knowledge Firewall)\n` +
       presentNpcs
@@ -133,13 +140,13 @@ export function buildPromptStack(params: {
           const diaryBlock = latestDiary
             ? `- **Latest Personal Diary Reflection (${latestDiary.ingame_date} — Mood: ${latestDiary.mood})**: "${latestDiary.content}"\n`
             : "";
-          const memories = selectRelevantNpcMemories(npc, memoryQueryTags);
+          const memories = selectRelevantNpcMemories(npc, memoryQueryTags, 6, queryContextText);
           const memBlock = memories.length
             ? memories
                 .map((m) => `  - [${m.datetime}] "${m.content}" (tags: ${m.tags.join(", ")})`)
                 .join("\n")
             : "  - (No prior private memories recorded yet.)";
-          return `### ${npc.name} (${npc.age}, face: ${npc.faceclaim})\n- **Bio & Personality**: ${npc.psychology.bio} ${npc.psychology.personality}\n- **Voice & Tics**: ${npc.psychology.voice_and_tics}\n- **Private Agenda**: ${npc.psychology.private_agenda}\n${coreRollup}${diaryBlock}- **Private Segregated Memories (Both On-Screen & Off-Screen life — ONLY what ${npc.name} personally experienced)**:\n${memBlock}`;
+          return `### ${npc.name} (${npc.age}, face: ${npc.faceclaim})\n- **Bio & Personality**: ${npc.psychology.bio} ${npc.psychology.personality}\n- **Voice & Tics**: ${npc.psychology.voice_and_tics}\n- **Private Agenda**: ${npc.psychology.private_agenda}\n${coreRollup}${diaryBlock}- **Top Relevant Segregated Memories (${memories.length}/${npc.memories.length} retrieved via Hybrid Vector + BM25 — ONLY what ${npc.name} personally experienced)**:\n${memBlock}`;
         })
         .join("\n\n")
     : "# 👥 Present NPCs in Scene\n- None (Protagonist is currently alone).";

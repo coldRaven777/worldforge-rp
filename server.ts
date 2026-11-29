@@ -37,7 +37,16 @@ import {
 } from "./src/engine/lorebook-engine.ts";
 import { DEFAULT_VOICE_PRESETS, resolveNpcVoiceConfig } from "./src/providers/tts.ts";
 import { callLLM, type LLMProviderConfig } from "./src/providers/llm.ts";
-import { generateSceneImage, type ImageProviderConfig } from "./src/providers/image.ts";
+import {
+  CURATED_GRAYDIENT_WORKFLOWS,
+  fetchGraydientWorkflows,
+  generateSceneImage,
+  type GraydientWorkflowInfo,
+  type ImageProviderConfig,
+} from "./src/providers/image.ts";
+import { computeMemoryEmbedding, rankNpcMemoriesHybrid } from "./src/engine/vector-memory.ts";
+
+let cachedGraydientWorkflows: GraydientWorkflowInfo[] = [...CURATED_GRAYDIENT_WORKFLOWS];
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1320,12 +1329,33 @@ function buildClientState(session: WorldSessionState) {
     )
     .join("\n\n");
 
+  const queryContextText = [
+    latestTurn?.user_input ?? "",
+    latestTurn?.assistant_prose ?? "",
+    session.world.tracked_variables.micro_location,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const npcMemoryRankings: Record<string, ReturnType<typeof rankNpcMemoriesHybrid>> = {};
+  for (const npc of session.npcs) {
+    npcMemoryRankings[npc.id] = rankNpcMemoriesHybrid({
+      memories: npc.memories || [],
+      queryText: queryContextText,
+      queryTags: [session.world.tracked_variables.micro_location, npc.name.split(" ")[0]],
+      minInjected: 5,
+      maxInjected: 7,
+    });
+  }
+
   return {
     activeWorldId,
     activeLorebookId,
     lorebooksLibrary: Array.from(lorebookLibrary.values()),
     initialSceneBanner,
     characterVisualDescriptions,
+    npcMemoryRankings,
+    graydientWorkflows: cachedGraydientWorkflows,
     availableWorlds: Array.from(sessions.values()).map((s) => ({
       id: s.world.id,
       name: s.world.name,
@@ -1370,12 +1400,17 @@ function buildClientState(session: WorldSessionState) {
       sentBreakdown: {
         presentNpcsInjected: session.npcs
           .filter((n) => n.location_state.is_present)
-          .map((n) => ({
-            id: n.id,
-            name: n.name,
-            memoriesSentCount: Math.min(6, n.memories.length),
-            memoriesSent: n.memories.slice(-6),
-          })),
+          .map((n) => {
+            const ranked = npcMemoryRankings[n.id] || [];
+            const injected = ranked.filter((r) => r.isInjected);
+            return {
+              id: n.id,
+              name: n.name,
+              totalMemoriesCount: n.memories.length,
+              memoriesSentCount: injected.length,
+              memoriesSent: injected.map((r) => r.memory),
+            };
+          }),
         onscreenEventsSent: session.events.filter((e) => e.scope === "onscreen").slice(-15),
         recentTurnsSentCount: Math.min(10, session.chatHistory.length),
       },
@@ -2514,6 +2549,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           .map((s) => s.trim())
           .filter(Boolean);
       }
+      mem.embedding = computeMemoryEmbedding(mem.content, mem.tags);
       saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
@@ -2548,20 +2584,229 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           600,
           ...session.npcs.flatMap((n) => n.memories.map((m) => m.id))
         ) + 1;
+      const content = String(body.content || "I remember what happened in the scene.");
+      const tags = String(body.tags_text || "custom")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       npc.memories.push({
         id: nextId,
         npc_id: npc.id,
         created_at_turn_id: session.chatHistory.length,
         branch_id: session.branchId,
         source_event_ids: [],
-        content: String(body.content || "I remember what happened in the scene."),
+        content,
         datetime: String(body.datetime || `${session.world.tracked_variables.ingame_datetime.split(",")[0]} night`),
-        tags: String(body.tags_text || "custom")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
+        tags,
+        embedding: computeMemoryEmbedding(content, tags),
       });
       saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    // GRAYDIENT AI WORKFLOW DISCOVERY ENDPOINT (POST /api/graydient/workflows)
+    if (req.method === "POST" && url.pathname === "/api/graydient/workflows") {
+      const body = await readBody(req);
+      if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+        providerSettings.graydientApiKey = body.apiKey.trim();
+        providerSettings.imageProviderType = "graydient";
+      }
+      const result = await fetchGraydientWorkflows(providerSettings.graydientApiKey);
+      cachedGraydientWorkflows = result.workflows;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          workflows: result.workflows,
+          source: result.source,
+          state: buildClientState(session),
+        })
+      );
+      return;
+    }
+
+    // NPC SOCIAL PROFILE AVATAR UPLOAD OR GENERATION (POST /api/npc/avatar)
+    if (req.method === "POST" && url.pathname === "/api/npc/avatar") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const npc = session.npcs.find((n) => n.id === npcId);
+      if (!npc) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "NPC not found" }));
+        return;
+      }
+
+      // Case 1: User uploaded a custom image file (dataUrl)
+      if (typeof body.dataUrl === "string" && body.dataUrl.startsWith("data:image/")) {
+        const match = body.dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+        if (match) {
+          const ext = match[1] === "jpeg" ? "jpg" : match[1];
+          const buf = Buffer.from(match[2], "base64");
+          const genDir = path.join(__dirname, "public", "generated");
+          if (!fs.existsSync(genDir)) fs.mkdirSync(genDir, { recursive: true });
+          const fileName = `avatar_${npc.id}_${Date.now()}.${ext}`;
+          fs.writeFileSync(path.join(genDir, fileName), buf);
+          (npc as NPCCard & { avatar_url?: string }).avatar_url = `/generated/${fileName}`;
+        } else {
+          (npc as NPCCard & { avatar_url?: string }).avatar_url = body.dataUrl;
+        }
+        saveUserStoreToDisk();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ state: buildClientState(session) }));
+        return;
+      }
+
+      // Case 2: Generate portrait via configured Graydient / fal / ComfyUI provider (or stylized SVG portrait if no key configured)
+      const portraitPrompt = `Close-up character portrait of ${formatCharacterVisualLine(npc)}`;
+      const initials = npc.name
+        .split(/\s+/)
+        .map((w) => w[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
+      const hue =
+        npc.name.split("").reduce((acc, c) => acc + c.charCodeAt(0) * 17, 0) % 360;
+      const svgPortrait = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="hsl(${hue}, 45%, 18%)"/>
+            <stop offset="100%" stop-color="hsl(${(hue + 40) % 360}, 55%, 8%)"/>
+          </linearGradient>
+        </defs>
+        <rect width="320" height="320" rx="28" fill="url(#bg)"/>
+        <circle cx="160" cy="118" r="52" fill="rgba(255,255,255,0.14)" stroke="hsl(${hue}, 70%, 60%)" stroke-width="2.5"/>
+        <path d="M72,285 C76,205 110,182 160,182 C210,182 244,205 248,285 Z" fill="rgba(255,255,255,0.12)" stroke="hsl(${hue}, 70%, 60%)" stroke-width="2.5"/>
+        <text x="160" y="132" text-anchor="middle" fill="#ffffff" font-family="Inter, sans-serif" font-size="34" font-weight="700">${initials}</text>
+        <rect x="20" y="246" width="280" height="54" rx="10" fill="rgba(5,7,9,0.82)"/>
+        <text x="160" y="270" text-anchor="middle" fill="#f3f5f7" font-family="Inter, sans-serif" font-size="15" font-weight="600">${npc.name.slice(0, 24)}</text>
+        <text x="160" y="290" text-anchor="middle" fill="hsl(${hue}, 80%, 70%)" font-family="Inter, sans-serif" font-size="11.5">${npc.faceclaim.slice(0, 28)}</text>
+      </svg>`;
+      const fallbackAvatar = `data:image/svg+xml;utf8,${encodeURIComponent(svgPortrait)}`;
+
+      const renderedUrl = await generateLiveSceneImageOnTheFly(portraitPrompt, fallbackAvatar);
+      (npc as NPCCard & { avatar_url?: string }).avatar_url = renderedUrl;
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          avatarUrl: renderedUrl,
+          usedProvider: renderedUrl !== fallbackAvatar ? providerSettings.imageProviderType : "svg_portrait",
+          state: buildClientState(session),
+        })
+      );
+      return;
+    }
+
+    // GENERATE, EDIT OR DELETE NPC DIARY ENTRIES (POST /api/npc/diary/generate, /update, /delete)
+    if (req.method === "POST" && url.pathname === "/api/npc/diary/generate") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const npc = session.npcs.find((n) => n.id === npcId);
+      if (!npc) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "NPC not found" }));
+        return;
+      }
+      const nextDiaryId =
+        Math.max(
+          900,
+          ...session.npcs.flatMap((n) => (n.diary_entries || []).map((d) => d.id))
+        ) + 1;
+      const dateStr = session.world.tracked_variables.ingame_datetime;
+      let title = `Personal Journal — ${dateStr.split(",")[0]}`;
+      let mood = npc.location_state.is_present ? "Vigilant & Tense" : "Calculating & Restless";
+      let content = `Dear Diary — Tonight (${dateStr}) has been unforgettable. ${(npc.memories || [])
+        .slice(-2)
+        .map((m) => m.content)
+        .join(" ")} My focus remains clear: ${npc.psychology.private_agenda}`;
+
+      if (providerSettings.useLiveLLM && providerSettings.utilityAgent.apiKey) {
+        try {
+          const raw = await callLLM({
+            config: providerSettings.utilityAgent,
+            jsonMode: true,
+            messages: [
+              {
+                role: "system",
+                content: `You are the 1st-Person NPC Diary Writer Agent. Write an authentic, private 1st-person diary entry ("Dear Diary...") for target_npc reflecting on their recent memories, their relationship to ${session.world.protagonist.name}, and their private agenda. Return JSON: { "title": string, "mood": string, "content": string }`,
+              },
+              {
+                role: "user",
+                content: JSON.stringify({
+                  ingame_datetime: dateStr,
+                  protagonist_name: session.world.protagonist.name,
+                  target_npc: {
+                    name: npc.name,
+                    age: npc.age,
+                    bio: npc.psychology.bio,
+                    personality: npc.psychology.personality,
+                    voice_and_tics: npc.psychology.voice_and_tics,
+                    private_agenda: npc.psychology.private_agenda,
+                    memories: (npc.memories || []).slice(-5),
+                  },
+                }),
+              },
+            ],
+          });
+          const parsed = JSON.parse(raw || "{}");
+          if (parsed.title) title = String(parsed.title);
+          if (parsed.mood) mood = String(parsed.mood);
+          if (parsed.content) content = String(parsed.content);
+        } catch (err) {
+          console.error("NPC diary generation error:", err);
+        }
+      }
+
+      if (!Array.isArray(npc.diary_entries)) npc.diary_entries = [];
+      npc.diary_entries.push({
+        id: nextDiaryId,
+        npc_id: npc.id,
+        created_at_turn_id: session.chatHistory.length,
+        branch_id: session.branchId,
+        ingame_date: dateStr,
+        mood,
+        title,
+        content,
+        updated_private_agenda: npc.psychology.private_agenda,
+        tags: ["diary", dateStr.split(",")[0].trim()],
+      });
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/npc/diary/update") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const diaryId = Number(body.diaryId);
+      const npc = session.npcs.find((n) => n.id === npcId);
+      const diary = (npc?.diary_entries || []).find((d) => d.id === diaryId);
+      if (!npc || !diary) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Diary entry not found" }));
+        return;
+      }
+      if (typeof body.title === "string") diary.title = body.title.trim();
+      if (typeof body.mood === "string") diary.mood = body.mood.trim();
+      if (typeof body.ingame_date === "string") diary.ingame_date = body.ingame_date.trim();
+      if (typeof body.content === "string") diary.content = body.content.trim();
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/npc/diary/delete") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const diaryId = Number(body.diaryId);
+      const npc = session.npcs.find((n) => n.id === npcId);
+      if (npc && Array.isArray(npc.diary_entries)) {
+        npc.diary_entries = npc.diary_entries.filter((d) => d.id !== diaryId);
+        saveUserStoreToDisk();
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
       return;

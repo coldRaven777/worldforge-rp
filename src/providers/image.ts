@@ -130,6 +130,119 @@ async function generateViaComfyUI(
   throw new Error("[ComfyUI] Timed out waiting for workflow execution");
 }
 
+export interface GraydientWorkflowInfo {
+  slug: string;
+  name: string;
+  description: string;
+  supports_txt2img: boolean;
+  default_width?: number;
+  default_height?: number;
+}
+
+export const CURATED_GRAYDIENT_WORKFLOWS: GraydientWorkflowInfo[] = [
+  {
+    slug: "flux-dev",
+    name: "Flux.1 Dev (High-Fidelity Photoreal & Cinematic)",
+    description: "State-of-the-art 12B rectified flow transformer for complex multi-character scenes and exact garment fidelity.",
+    supports_txt2img: true,
+    default_width: 1280,
+    default_height: 720,
+  },
+  {
+    slug: "flux-pro",
+    name: "Flux.1 Pro Ultra (16:9 Widescreen Cinema)",
+    description: "Maximum prompt adherence for multi-character spatial composition and faceclaim likeness.",
+    supports_txt2img: true,
+    default_width: 1344,
+    default_height: 768,
+  },
+  {
+    slug: "juggernaut-xl",
+    name: "Juggernaut XL v11 (Photorealistic Portrait & Scene)",
+    description: "SDXL photorealistic model tuned for dramatic lighting, skin texture, and period/modern attire.",
+    supports_txt2img: true,
+    default_width: 1216,
+    default_height: 832,
+  },
+  {
+    slug: "realvis-xl",
+    name: "RealVisXL v5.0 (Natural Cinematic Lighting)",
+    description: "Photorealistic SDXL workflow ideal for grounded life-simulation and realistic facial features.",
+    supports_txt2img: true,
+    default_width: 1216,
+    default_height: 832,
+  },
+  {
+    slug: "pony-realism",
+    name: "Pony Realism v2.2 (Uncensored Character & Scene)",
+    description: "High character expression and pose adherence across stylized and realistic roleplay scenes.",
+    supports_txt2img: true,
+    default_width: 1216,
+    default_height: 832,
+  },
+  {
+    slug: "illustrious-xl",
+    name: "Illustrious XL (Visual Novel & Anime Cinema)",
+    description: "High-detail visual novel illustration workflow with crisp lighting and background art.",
+    supports_txt2img: true,
+    default_width: 1280,
+    default_height: 720,
+  },
+];
+
+/**
+ * Fetches live txt2img-capable workflows from Graydient AI v3 API (`GET /api/v3/workflows/`),
+ * filtering to `supports_txt2img !== false`, and merges with curated defaults if offline/no key.
+ */
+export async function fetchGraydientWorkflows(
+  apiKey?: string
+): Promise<{ workflows: GraydientWorkflowInfo[]; source: "live_api" | "curated_catalog" }> {
+  if (!apiKey || !apiKey.trim()) {
+    return { workflows: CURATED_GRAYDIENT_WORKFLOWS, source: "curated_catalog" };
+  }
+  const endpoints = [
+    "https://app.graydient.ai/api/v3/workflows/",
+    "https://api.graydient.ai/api/v3/workflows/",
+  ];
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${apiKey.trim()}`,
+        },
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        data?: Array<Record<string, unknown>>;
+        results?: Array<Record<string, unknown>>;
+      } | Array<Record<string, unknown>>;
+      const rawList = Array.isArray(json)
+        ? json
+        : Array.isArray(json.data)
+          ? json.data
+          : Array.isArray(json.results)
+            ? json.results
+            : [];
+      const parsed: GraydientWorkflowInfo[] = rawList
+        .filter((w) => w && w.supports_txt2img !== false && (w.slug || w.name))
+        .map((w) => ({
+          slug: String(w.slug || w.name),
+          name: String(w.name || w.slug),
+          description: String(w.description || "Graydient v3 txt2img workflow"),
+          supports_txt2img: true,
+        }));
+      if (parsed.length > 0) {
+        return { workflows: parsed, source: "live_api" };
+      }
+    } catch {
+      // try next endpoint
+    }
+  }
+  return { workflows: CURATED_GRAYDIENT_WORKFLOWS, source: "curated_catalog" };
+}
+
 async function generateViaGraydient(
   config: GraydientConfig,
   req: Txt2ImgRequest
@@ -141,15 +254,17 @@ async function generateViaGraydient(
     Authorization: `Bearer ${config.apiKey}`,
   };
 
+  const slug = (config.workflowSlug || "flux-dev").replace(/^\/+/, "");
   const fullPrompt = req.negativePrompt
-    ? `/${config.workflowSlug} ${req.positivePrompt} [negative: ${req.negativePrompt}]`
-    : `/${config.workflowSlug} ${req.positivePrompt}`;
+    ? `/${slug} ${req.positivePrompt} [negative: ${req.negativePrompt}]`
+    : `/${slug} ${req.positivePrompt}`;
 
-  const res = await fetch(`${baseUrl}/render`, {
+  const res = await fetch(`${baseUrl}/render/`, {
     method: "POST",
     headers,
     body: JSON.stringify({
       prompt: fullPrompt,
+      workflow: slug,
       stream: true,
     }),
   });

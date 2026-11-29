@@ -723,6 +723,111 @@
       flex-direction: column;
       gap: 14px;
     }
+
+    /* SOCIAL-NETWORK STYLE NPC INSPECTOR MODAL */
+    .npc-social-layout {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .npc-social-sidebar {
+      width: 300px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--border);
+      background: #080a0d;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .npc-social-roster {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .npc-social-card-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.02);
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+
+    .npc-social-card-item:hover {
+      background: rgba(255, 255, 255, 0.05);
+      border-color: var(--border-strong);
+    }
+
+    .npc-social-card-item.active {
+      background: var(--accent-soft);
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+
+    .npc-avatar-thumb {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid rgba(16, 185, 129, 0.45);
+      background: #131820;
+      flex-shrink: 0;
+    }
+
+    .npc-social-main {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 20px 26px;
+      background: #0b0d10;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .npc-profile-banner {
+      position: relative;
+      border-radius: 14px;
+      border: 1px solid var(--border-strong);
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14) 0%, rgba(15, 23, 42, 0.85) 60%, rgba(8, 10, 14, 0.95) 100%);
+      padding: 20px 22px;
+      display: flex;
+      align-items: flex-start;
+      gap: 20px;
+    }
+
+    .npc-profile-avatar-large {
+      width: 96px;
+      height: 96px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 3px solid var(--accent);
+      background: #11161d;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      flex-shrink: 0;
+    }
+
+    .npc-attr-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .npc-attr-cell {
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid var(--border);
+    }
   </style>
 </head>
 <body>
@@ -766,6 +871,22 @@
     </div>
     <div class="drawer-body" id="inspectorDrawerBody"></div>
   </aside>
+
+  <!-- FULL-SCREEN SOCIAL-NETWORK NPC INSPECTOR MODAL -->
+  <div class="prompt-modal-backdrop" id="npcSocialModal">
+    <div class="prompt-modal-window" style="width:min(1360px, 96vw);height:min(90vh, 940px);">
+      <div class="prompt-modal-header">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <strong style="font-size:15px;color:var(--accent-hover);">👥 WorldForge Character Network — Profiles, Visual Sheets, Hybrid Vector Memories &amp; Diaries</strong>
+          <span class="badge badge-emerald" id="npcModalCountBadge">0 Characters</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="btnCloseNpcSocialModal" style="padding:5px 12px;font-size:12px;">✕ Close Network</button>
+        </div>
+      </div>
+      <div class="npc-social-layout" id="npcSocialModalBody"></div>
+    </div>
+  </div>
 
   <!-- FULL-SCREEN PROMPT INSPECTOR MODAL (Shows 100% of Context Sent to LLM + Withheld Items) -->
   <div class="prompt-modal-backdrop" id="promptInspectorModal">
