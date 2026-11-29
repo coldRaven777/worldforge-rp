@@ -364,14 +364,14 @@ function renderPromptInspectorModalContent() {
 
   if (activePromptModalTab === "full") {
     body.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--surface-1);padding:10px 14px;border-radius:8px;border:1px solid var(--border-std);">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--surface-1);padding:10px 14px;border-radius:8px;border:1px solid var(--border-std);flex-shrink:0;">
         <div>
           <strong style="color:var(--accent-hover);">Complete Context Payload Sent to Chat Agent LLM</strong>
-          <span class="small-muted" style="margin-left:10px;">Includes Slots [1–3] Static Prefix + Slots [4–5] Present NPCs &amp; Memories + Slot [6] Chat History Turns + Slots [7–9] Input, Variables, 3D Visual Lock &amp; Post-History</span>
+          <span class="small-muted" style="margin-left:10px;">Slots [1–3] Static Prefix + Slots [4–5] Present NPCs &amp; Memories + Slot [6] Chat History + Slots [7–9] Input, Variables, Visual Lock &amp; Post-History</span>
         </div>
         <span class="pill-tag emerald">Total Context: ~${cp.totalEstimatedTokens || Math.ceil(fullText.length / 4)} tokens (${messages.length} messages)</span>
       </div>
-      <pre style="margin:0;padding:16px;background:#060809;border:1px solid var(--border-std);border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.6;color:#e6edf3;white-space:pre-wrap;word-break:break-word;flex:1;overflow-y:auto;">${fullText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+      <pre style="margin:0;padding:18px;background:#060809;border:1px solid var(--border-std);border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.65;color:#e6edf3;white-space:pre-wrap;word-break:break-word;">${fullText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
     `;
     return;
   }
@@ -473,10 +473,8 @@ function renderVisualNovelView(vp) {
   const bgImage = displayedTurn?.image_url || chatHistory.at(-1)?.image_url || initialSceneBanner || "";
   const activeProse = displayedTurn ? displayedTurn.assistant_prose : world.first_message;
   const activeSpeaker = displayedTurn
-    ? presentNpcs.length
-      ? `${world.name} · (${presentNpcs.map((n) => n.name.split(" ")[0]).join(", ")})`
-      : `${world.name} · Narrator`
-    : `${world.name} · Opening Scene`;
+    ? `📖 Narrator (${presentNpcs.length} NPCs in scene)`
+    : `📖 Opening Scene`;
 
   vp.innerHTML = `
     <div class="vn-stage ${vnUiHidden ? "ui-hidden" : ""}" id="vnStageRoot">
