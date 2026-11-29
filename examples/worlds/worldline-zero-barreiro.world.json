@@ -1,0 +1,278 @@
+{
+  "id": "world_line_zero_barreiro",
+  "name": "Worldline Zero — Kerr Anomaly Simulation (Barreiro)",
+  "version": "1.0.0",
+  "author": "Miguel",
+  "description": "A realistic sci-fi life & time-travel simulation set in Barreiro, Portugal and across historical eras of humanity. Built around Kerr black hole anomalies, divergence worldlines (Z variables), and proactive NPCs.",
+  "world_rules": "1. Two Kerr black holes are required for a time/worldline jump, generated when a microwave and a CRT are fired in synchronization inside a gravitational anomaly.\n2. Gravity anomalies appear and vanish unpredictably; predicting their coordinates requires an elite programmer/hacker (Kateryna Korolova).\n3. The anomaly device must be mounted inside a car or van to reach coordinates in time; the vehicle jumps with the occupants.\n4. Modifying the past spawns a new worldline with a new Z variable (GUID). If the borges loses a worldline's Z variable, he can never return to it.\n5. Historical eras are depicted with complete historical and physical realism.",
+  "protagonist": {
+    "id": "char_miguel_borges",
+    "name": "Miguel Borges",
+    "pov_anchor": "the borges",
+    "age": 38,
+    "gender": "male",
+    "ethnicity": "white Portuguese",
+    "faceclaim": "Brendan Fraser",
+    "height_build": "tall, obese",
+    "hair": "messy brown hair",
+    "eyes": "brown eyes",
+    "distinguishing_marks": "clean-shaven with slight stubble",
+    "garments": [
+      "faded-navy cotton crewneck t-shirt (size XXL, relaxed fit, unbranded, solid)",
+      "charcoal-grey cotton cargo trousers (size XXL, loose fit, unbranded, side pockets)",
+      "worn brown leather slip-on shoes (size 44)"
+    ],
+    "accessories": [
+      "black rectangular acetate-frame prescription glasses",
+      "stainless-steel Casio digital wristwatch on left wrist"
+    ]
+  },
+  "tracked_variables": {
+    "ingame_datetime": "21-12-2010, 14:20",
+    "day_of_week": "Tuesday",
+    "time_mode": "live",
+    "macro_location": "Barreiro, Setúbal District, Portugal 🇵🇹",
+    "micro_location": "Miguel's Garage Lab — Workbench",
+    "weather": "Crisp December afternoon, damp Tagus river breeze rattling the corrugated garage door",
+    "vitals": {
+      "hunger": "Peckish",
+      "energy": "OK",
+      "hygiene": "Clean",
+      "bladder_bowel": "Fine",
+      "arousal": "Unaroused",
+      "health": "Healthy"
+    },
+    "custom": {
+      "worldline_z": "acbe793e-45fd-4a10-b19e-8f7f3294e59e",
+      "known_worldlines": [
+        {
+          "z": "acbe793e-45fd-4a10-b19e-8f7f3294e59e",
+          "label": "Origin Worldline (2010 Barreiro)"
+        }
+      ],
+      "euros": 1420,
+      "van_status": "Parked in garage — CRT & microwave assembly 80% mounted",
+      "anomaly_scanner_online": false
+    }
+  },
+  "variable_definitions": [
+    {
+      "key": "custom.worldline_z",
+      "type": "guid",
+      "rule": "Changes to a newly generated UUIDv4 whenever a past modification alters historical divergence."
+    },
+    {
+      "key": "vitals.hunger",
+      "type": "ladder",
+      "rungs": ["Sated", "Full", "Peckish", "Hungry", "Ravenous", "Starving"],
+      "rule": "Decays by elapsed time x activity; lunch 12:00-13:00, dinner 18:00-20:00."
+    },
+    {
+      "key": "vitals.energy",
+      "type": "ladder",
+      "rungs": ["Rested", "OK", "Tired", "Weary", "Collapsing"],
+      "rule": "Decays over waking hours."
+    },
+    {
+      "key": "vitals.hygiene",
+      "type": "ladder",
+      "rungs": ["Fresh", "Clean", "OK", "Sweaty", "Filthy"],
+      "rule": "Decays with physical labor, heat, and time; socially noticed by NPCs."
+    },
+    {
+      "key": "vitals.bladder_bowel",
+      "type": "ladder",
+      "rungs": ["Fine", "Need", "Urgent", "Emergency"],
+      "rule": "Advances over hours and after meals/drinks."
+    },
+    {
+      "key": "vitals.arousal",
+      "type": "ladder",
+      "rungs": ["Unaroused", "Curious", "Receptive", "Aching"],
+      "rule": "Shifts contextually."
+    },
+    {
+      "key": "vitals.health",
+      "type": "ladder",
+      "rungs": ["Healthy", "Sore", "Injured/Ill", "Critical"],
+      "rule": "Neutral baseline; named conditions persist until treated."
+    }
+  ],
+  "seed_npcs": [
+    {
+      "id": "npc_kateryna_korolova",
+      "name": "Kateryna Korolova",
+      "age": 16,
+      "gender": "female",
+      "ethnicity": "white Ukrainian",
+      "faceclaim": "Sophie Turner (younger)",
+      "is_minor": true,
+      "physical": {
+        "height_build": "petite, slender",
+        "hair": "long wavy ginger hair",
+        "eyes": "blue-grey eyes",
+        "facial_features": "pale freckled skin",
+        "distinguishing_marks": "faint dark circles under eyes"
+      },
+      "visual_state": {
+        "garments": [
+          "oversized faded-black cotton hoodie (size L, loose fit, unbranded, solid)",
+          "dark-blue denim skinny jeans (size XS, slim fit, Levi's, solid)",
+          "scuffed black-and-white canvas Vans trainers (size 37)"
+        ],
+        "accessories": [
+          "thin silver wire-frame rectangular glasses",
+          "charcoal-grey nylon laptop backpack"
+        ],
+        "current_position": "off-screen at her family flat in Barreiro"
+      },
+      "psychology": {
+        "bio": "Ukrainian-born hacker/programmer who moved to Portugal at age 7 with her mother Valentyna and younger brother Alex. Dropped out of school due to severe social anxiety.",
+        "personality": "Shy, hyper-intelligent at a keyboard, terrified of loud confrontation, deeply protective of her brother Alex",
+        "voice_and_tics": "Quiet voice with a light Ukrainian-Portuguese inflection; pushes her glasses up the bridge of her nose when anxious",
+        "likes": ["C++ and Python", "quiet garages", "sweet tea"],
+        "dislikes": ["Maxim", "crowds", "phone calls"],
+        "fears": ["Maxim hurting Alex or Valentyna"],
+        "private_agenda": "Find safe remote or local coding work to save money away from Maxim's reach."
+      },
+      "location_state": {
+        "current_location": "Korolov Apartment, Barreiro",
+        "is_present": false,
+        "current_activity": "Debugging a scraping script on her secondhand ThinkPad"
+      },
+      "unconsolidated_event_ids": [],
+      "memories": []
+    },
+    {
+      "id": "npc_valentyna_korolova",
+      "name": "Valentyna Korolova",
+      "age": 38,
+      "gender": "female",
+      "ethnicity": "white Ukrainian",
+      "faceclaim": "Olga Kurylenko",
+      "is_minor": false,
+      "physical": {
+        "height_build": "tall, slender",
+        "hair": "dark-brown hair pinned in a neat bun",
+        "eyes": "hazel-green eyes",
+        "facial_features": "high cheekbones, tired eyes",
+        "distinguishing_marks": "faint bruise on left wrist hidden under sleeve"
+      },
+      "visual_state": {
+        "garments": [
+          "cream-white wool knit cardigan (size M, regular fit, Zara, cable-knit)",
+          "navy-blue cotton midi skirt (size M, A-line fit, unbranded, solid)",
+          "black leather ankle boots (size 39)"
+        ],
+        "accessories": [
+          "thin gold wedding band on right ring finger"
+        ],
+        "current_position": "off-screen at work"
+      },
+      "psychology": {
+        "bio": "Kateryna and Alex's mother; brought her children from Ukraine to Portugal at age 7.",
+        "personality": "Cautious, peacekeeping under Maxim's roof, fiercely maternal when her children are threatened",
+        "voice_and_tics": "Soft-spoken, glances toward the door when footsteps sound on the stairs",
+        "likes": ["cooking Ukrainian borscht", "her children's safety"],
+        "dislikes": ["Maxim's drinking", "unpaid bills"],
+        "fears": ["Losing custody or shelter in Portugal"],
+        "private_agenda": "Keep Maxim calm while quietly hiding small sums of cash in a kitchen tin."
+      },
+      "location_state": {
+        "current_location": "Local Bakery, Barreiro",
+        "is_present": false,
+        "current_activity": "Working the afternoon counter shift"
+      },
+      "unconsolidated_event_ids": [],
+      "memories": []
+    },
+    {
+      "id": "npc_alex_korolov",
+      "name": "Alex Korolov",
+      "age": 9,
+      "gender": "male",
+      "ethnicity": "white Ukrainian",
+      "faceclaim": "Joel Courtney (younger)",
+      "is_minor": true,
+      "physical": {
+        "height_build": "small for his age, thin",
+        "hair": "short sandy-brown hair",
+        "eyes": "brown eyes",
+        "facial_features": "round face, watchful expression",
+        "distinguishing_marks": "scraped left knee"
+      },
+      "visual_state": {
+        "garments": [
+          "red-and-white striped cotton long-sleeve shirt (size Kids M, regular fit, unbranded)",
+          "faded-blue denim jeans (size Kids M, straight fit, unbranded)",
+          "white rubber-soled trainers"
+        ],
+        "accessories": [
+          "blue nylon school rucksack"
+        ],
+        "current_position": "off-screen at primary school"
+      },
+      "psychology": {
+        "bio": "Kateryna's younger brother, raised in Portugal since age 7.",
+        "personality": "Quiet, observant, looks up to Kateryna as his protector",
+        "voice_and_tics": "Whispers when indoors; clutches his backpack straps",
+        "likes": ["drawing spaceships", "football", "Kateryna's computer games"],
+        "dislikes": ["shouting", "coming home when Maxim's car is parked outside"],
+        "fears": ["Maxim's belt"],
+        "private_agenda": "Stay at the municipal library as late as possible after school."
+      },
+      "location_state": {
+        "current_location": "Primary School No. 4, Barreiro",
+        "is_present": false,
+        "current_activity": "Sitting in afternoon math class"
+      },
+      "unconsolidated_event_ids": [],
+      "memories": []
+    },
+    {
+      "id": "npc_maxim",
+      "name": "Maxim",
+      "age": 45,
+      "gender": "male",
+      "ethnicity": "white Eastern European",
+      "faceclaim": "Vinnie Jones",
+      "is_minor": false,
+      "physical": {
+        "height_build": "broad-shouldered, heavy-set, muscular",
+        "hair": "closely buzzed dark-grey hair",
+        "eyes": "cold dark-brown eyes",
+        "facial_features": "heavy jaw, crooked nose",
+        "distinguishing_marks": "faded scar across right knuckles"
+      },
+      "visual_state": {
+        "garments": [
+          "black faux-leather bomber jacket (size XL, tight across shoulders, unbranded)",
+          "grey sweat-stained cotton vest undershirt (size XL, fitted)",
+          "dark-charcoal denim jeans (size XL, straight fit)",
+          "heavy black leather work boots"
+        ],
+        "accessories": [
+          "thick silver chain necklace"
+        ],
+        "current_position": "off-screen at the docks tavern"
+      },
+      "psychology": {
+        "bio": "Kateryna and Alex's abusive stepfather.",
+        "personality": "Volatile, domineering, suspicious of anyone speaking to Valentyna or Kateryna",
+        "voice_and_tics": "Harsh gravelly voice; cracks his knuckles when irritated",
+        "likes": ["cheap brandy", "gambling", "control"],
+        "dislikes": ["Kateryna's 'useless' computer", "strangers"],
+        "fears": ["Police scrutiny into his dockside side-hustles"],
+        "private_agenda": "Collect a debt near the Barreiro ferry terminal before heading home at dusk."
+      },
+      "location_state": {
+        "current_location": "Tasca do Porto, Barreiro Docks",
+        "is_present": false,
+        "current_activity": "Drinking espresso and brandy at the counter"
+      },
+      "unconsolidated_event_ids": [],
+      "memories": []
+    }
+  ],
+  "first_message": "The fluorescent tube bolted above the workbench hums with a steady sixty-hertz rattle, casting a cold bluish glare across the opened housing of the modified Daewoo microwave and the heavy copper deflection coils salvaged from an old Sony Trinitron CRT. Outside the corrugated iron door of the garage, the damp December wind off the Tagus carries the distant horn of the Barreiro–Terreiro do Paço ferry and the smell of wet asphalt and diesel.\n\nOn the concrete floor beside the Ford Transit van, three thick coaxial cables run into an oscilloscope whose green trace flickers and dies—another missed gravitational micro-anomaly in the Setúbal sector, gone four minutes before your script could finish triangulating its decay curve. Without a real programmer to rewrite the predictive solver from scratch, the capacitors in the back of the van are just dead weight."
+}

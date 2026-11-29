@@ -1,0 +1,24 @@
+{
+  "name": "worldforge-rp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "World-Card-driven multi-agent LLM roleplay frontend with presence-gated NPC memories, autonomous variable tracking, and 3D atomic visual lock.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "lucide-react": "^1.16.0",
+    "next": "^15.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.2"
+  }
+}

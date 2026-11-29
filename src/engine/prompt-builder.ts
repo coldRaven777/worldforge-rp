@@ -1,0 +1,173 @@
+import { ChatTurn, NPCCard, NPCMemory, ProtagonistSheet, WorldCard, WorldEvent } from "../types";
+
+export interface PromptStackConfig {
+  systemPromptTemplate: string;
+  postHistoryPromptTemplate: string;
+  macroStorySummary?: string;
+  activeThreadsLedger?: string[];
+  authorsNote?: string;
+  maxRecentTurns?: number;
+}
+
+/**
+ * Compiles the canonical single-line Visual Lock string for a character
+ * (enforcing mandatory faceclaim, explicit garment colours/makes/fits, and accessories).
+ */
+export function formatCharacterVisualLine(
+  char: ProtagonistSheet | NPCCard,
+  positionOverride?: string
+): string {
+  const isNpc = "physical" in char;
+  const heightBuild = isNpc ? char.physical.height_build : char.height_build;
+  const hair = isNpc ? char.physical.hair : char.hair;
+  const eyes = isNpc ? char.physical.eyes : char.eyes;
+  const marks = isNpc ? char.physical.distinguishing_marks : char.distinguishing_marks;
+  const garments = (isNpc ? char.visual_state.garments : char.garments).join("; ");
+  const accessories = (isNpc ? char.visual_state.accessories : char.accessories).join("; ");
+  const position =
+    positionOverride ?? (isNpc ? char.visual_state.current_position : "protagonist anchor");
+
+  return `${char.name}, ${char.age}, ${char.gender}, ${char.ethnicity}, face: ${char.faceclaim}, ${heightBuild}, ${hair}, ${eyes}, ${marks} — garments: ${garments} — accessories: ${accessories} — position: ${position}.`;
+}
+
+/**
+ * Selects only the relevant private memories for a specific present NPC
+ * (Knowledge-segregated: NPCs never see other NPCs' private memories).
+ */
+export function selectRelevantNpcMemories(
+  npc: NPCCard,
+  queryTags: string[],
+  maxMemories = 6
+): NPCMemory[] {
+  if (!npc.memories.length) return [];
+  const normalizedTags = new Set(queryTags.map((t) => t.toLowerCase()));
+
+  const scored = npc.memories.map((mem, idx) => {
+    const tagHits = mem.tags.filter((t) =>
+      normalizedTags.has(t.toLowerCase()) ||
+      queryTags.some((q) => mem.content.toLowerCase().includes(q.toLowerCase()))
+    ).length;
+    const recencyScore = idx / Math.max(1, npc.memories.length);
+    return { mem, score: tagHits * 2 + recencyScore };
+  });
+
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxMemories)
+    .map((s) => s.mem);
+}
+
+/**
+ * Deterministic 9-Slot Context Compiler ordered from Static (KV-Cached) -> Dynamic -> Critical.
+ */
+export function buildPromptStack(params: {
+  world: WorldCard;
+  npcs: NPCCard[];
+  recentEvents: WorldEvent[];
+  chatHistory: ChatTurn[];
+  memoryQueryTags: string[];
+  config: PromptStackConfig;
+}) {
+  const { world, npcs, recentEvents, chatHistory, memoryQueryTags, config } = params;
+  const presentNpcs = npcs.filter((n) => n.location_state.is_present);
+  const offscreenNpcs = npcs.filter((n) => !n.location_state.is_present);
+
+  // [1] SYSTEM PROMPT (Static)
+  const slot1System = config.systemPromptTemplate
+    .replaceAll("{{protagonist.name}}", world.protagonist.name)
+    .replaceAll("{{protagonist.pov_anchor}}", world.protagonist.pov_anchor);
+
+  // [2] WORLD CARD DEFINITION (Static)
+  const gateTier = world.knowledge_gates?.current_tier;
+  const unlockedLore =
+    gateTier && world.knowledge_gates?.tiers[String(gateTier)]
+      ? `\n### Active Knowledge Gate (Tier ${gateTier})\nUnlocked Lore: ${world.knowledge_gates.tiers[String(gateTier)].join(", ")}`
+      : "";
+
+  const slot2World = `# 🌍 World Card: ${world.name}\n${world.description}\n\n## World Rules\n${world.world_rules}${unlockedLore}\n\n## Protagonist Sheet\n- **Name**: ${world.protagonist.name} ("${world.protagonist.pov_anchor}")\n- **Faceclaim**: ${world.protagonist.faceclaim}`;
+
+  // [3] LAYERED STORY SUMMARY (Semi-Static, Protagonist-Scoped)
+  const slot3Summary =
+    config.macroStorySummary || config.activeThreadsLedger?.length
+      ? `# 📚 Story Summary & Active Threads (Protagonist-Scoped)\n${config.macroStorySummary ?? "Beginning of simulation."}\n${
+          config.activeThreadsLedger?.length
+            ? "\n### Active Threads & Promises\n" +
+              config.activeThreadsLedger.map((t) => `- ${t}`).join("\n")
+            : ""
+        }`
+      : "";
+
+  // [4] PRESENT NPCs INJECTION (Bio + Segregated Private Memories)
+  const slot4PresentNpcs = presentNpcs.length
+    ? `# 👥 Present NPCs in Scene (Segregated Knowledge Firewall)\n` +
+      presentNpcs
+        .map((npc) => {
+          const memories = selectRelevantNpcMemories(npc, memoryQueryTags);
+          const memBlock = memories.length
+            ? memories
+                .map((m) => `  - [${m.datetime}] "${m.content}" (tags: ${m.tags.join(", ")})`)
+                .join("\n")
+            : "  - (No prior private memories recorded with the protagonist yet.)";
+          return `### ${npc.name} (${npc.age}, face: ${npc.faceclaim})\n- **Bio & Personality**: ${npc.psychology.bio} ${npc.psychology.personality}\n- **Voice & Tics**: ${npc.psychology.voice_and_tics}\n- **Private Agenda**: ${npc.psychology.private_agenda}\n- **Private Segregated Memories (ONLY what ${npc.name} personally remembers)**:\n${memBlock}`;
+        })
+        .join("\n\n")
+    : "# 👥 Present NPCs in Scene\n- None (Protagonist is currently alone).";
+
+  // [5] RECENT EVENTS LOG (Events just outside the 10-turn raw window)
+  const slot5RecentEvents = recentEvents.length
+    ? `# 📜 Recent Events Log\n` +
+      recentEvents
+        .map(
+          (ev) =>
+            `- [Event #${ev.id} | ${ev.ingame_date} | Present: ${ev.present_npcs.join(", ")}] ${ev.content}`
+        )
+        .join("\n")
+    : "";
+
+  // [6] LAST 10 TURNS OF ONGOING CHAT
+  const maxTurns = config.maxRecentTurns ?? 10;
+  const recentChat = chatHistory.slice(-maxTurns);
+
+  // [7] AUTHOR'S NOTE
+  const slot7AuthorsNote = config.authorsNote
+    ? `# ✍️ Author's Note / Director Steering\n${config.authorsNote}`
+    : "";
+
+  // [8] INJECTED LIVE STATE & VISUAL LOCK SNAPSHOT (Right above Post-History)
+  const v = world.tracked_variables;
+  const visualLines = [
+    formatCharacterVisualLine(world.protagonist, `at ${v.micro_location}`),
+    ...presentNpcs.map((n) => formatCharacterVisualLine(n)),
+  ].join("\n");
+
+  const offscreenLedger = offscreenNpcs
+    .map(
+      (n) =>
+        `- ${n.name} — ${n.location_state.current_location} — ${n.location_state.current_activity}`
+    )
+    .join("\n");
+
+  const slot8LiveState = `# 📊 Injected Live State & Visual Lock Snapshot
+- **Date & Time**: ${v.ingame_datetime} (${v.day_of_week}) [Mode: ${v.time_mode.toUpperCase()}]
+- **Location**: ${v.micro_location}, ${v.macro_location}
+- **Weather / Atmosphere**: ${v.weather}
+- **Needs & Vitals Ladders**: 🍽️ ${v.vitals.hunger} · ⚡ ${v.vitals.energy} · 🧼 ${v.vitals.hygiene} · 🚻 ${v.vitals.bladder_bowel} · 🔥 ${v.vitals.arousal} · ❤️ ${v.vitals.health}
+- **Custom World Variables**: \`${JSON.stringify(v.custom)}\`
+${offscreenLedger ? `\n### Off-Screen NPC Location Ledger\n${offscreenLedger}\n` : ""}
+### 🎨 Active 3D Scene & Character Visual Lock (Single Source of Truth)
+${visualLines}`;
+
+  // [9] POST-HISTORY INSTRUCTIONS
+  const slot9PostHistory = config.postHistoryPromptTemplate
+    .replaceAll("{{protagonist.name}}", world.protagonist.name)
+    .replaceAll("{{protagonist.pov_anchor}}", world.protagonist.pov_anchor);
+
+  return {
+    cachedStaticPrefix: [slot1System, slot2World, slot3Summary].filter(Boolean).join("\n\n---\n\n"),
+    dynamicContext: [slot4PresentNpcs, slot5RecentEvents].filter(Boolean).join("\n\n---\n\n"),
+    recentChatTurns: recentChat,
+    postHistoryContext: [slot7AuthorsNote, slot8LiveState, slot9PostHistory]
+      .filter(Boolean)
+      .join("\n\n---\n\n"),
+  };
+}

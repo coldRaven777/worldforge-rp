@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://worldforge.local/schemas/event-memory.schema.json",
+  "title": "EventAndMemorySchemas",
+  "type": "object",
+  "definitions": {
+    "WorldEvent": {
+      "type": "object",
+      "required": ["id", "event_type", "content", "present_npcs", "ingame_date"],
+      "properties": {
+        "id": { "type": "integer" },
+        "turn_number": { "type": "integer" },
+        "event_type": { "type": "string" },
+        "content": { "type": "string" },
+        "present_npcs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "location": { "type": "string" },
+        "ingame_date": { "type": "string" }
+      }
+    },
+    "NPCMemory": {
+      "type": "object",
+      "required": ["id", "content", "datetime", "tags"],
+      "properties": {
+        "id": { "type": "integer" },
+        "npc_id": { "type": "string" },
+        "source_event_ids": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "content": { "type": "string" },
+        "datetime": { "type": "string" },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}
