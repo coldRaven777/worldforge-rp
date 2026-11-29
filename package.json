@@ -1,6 +1,7 @@
 {
   "name": "worldforge-rp",
   "version": "0.1.0",
+  "type": "module",
   "private": true,
   "description": "World-Card-driven multi-agent LLM roleplay frontend with presence-gated NPC memories, autonomous variable tracking, and 3D atomic visual lock.",
   "scripts": {

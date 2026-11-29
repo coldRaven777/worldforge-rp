@@ -285,13 +285,29 @@ Every time a specific NPC accumulates **2 unconsolidated events** in their prese
 ```
 > **Edge-Case Safeguard (Scene Exit Flush):** If an NPC has `1` unconsolidated event and **leaves the scene** (transitions from `present -> offscreen`) for 3+ turns, a flush option can either hold that 1 event until their next off-screen/on-screen event pairs with it, or flush on major Montage time-skips so memories never get stranded across a 10-day skip.
 
-### 3.4 Autonomous Off-Screen NPC Life & Personal Diaries (`NPCDiaryEntry`)
-NPCs do **not** freeze when the protagonist leaves the room:
-1. **Off-Screen World Events (`scope: "offscreen"`):**
-   - Whenever in-game time advances ($\ge 30$ mins or across day periods/Montage skips), the **Off-Screen Simulator Agent** advances off-screen NPCs along their `schedule` and `private_agenda`.
-   - Crucially, off-screen interactions emit real `WorldEvent` objects (`scope: "offscreen"`, `present_npcs: ["npc_kateryna_korolova", "npc_alex_korolov"]` — without the protagonist).
-   - Because the **2-Event Memory Engine** keys off `present_npcs`, **off-screen NPCs form 1st-person memories of their own background lives** every 2 off-screen events! When the player meets them later, they genuinely remember what they did all afternoon while the player was elsewhere.
-2. **Per-NPC Private Diaries (`NPCDiaryEntry`):**
+### 3.4 Autonomous Off-Screen NPC Life, Causal Continuity & Personal Diaries (`NPCDiaryEntry`)
+NPCs do **not** freeze when the protagonist leaves the room, and their off-screen events are strictly governed by **Causal Continuity**, **Anti-Omniscience**, and **Anti-Omnipresence**:
+
+1. **Physical Context Firewall (Zero Omniscience Guaranteed):**
+   - When `simulateSequentialOffscreenWorld()` (`src/engine/time-and-offscreen.ts`) calls the Off-Screen Agent, **it NEVER sends the protagonist's current turn prose or private actions**.
+   - Off-screen NPCs only know their own memories, their `last_events_chain`, and `rumors_in_flight` where their ID is in `known_by_npc_ids`.
+2. **Sequential Causal Chains (`last_events_chain` + `previous_event_id` + `agenda_progress_steps`):**
+   - Every off-screen NPC carries their last 3 off-screen events and completed `agenda_progress_steps`. Each new off-screen event must be the direct `cause → effect` continuation of their previous event (linked via `previous_event_id`), preventing random or repetitive off-screen beats.
+3. **Anti-Omnipresence & Travel-Time Tracking (`in_transit`):**
+   - An NPC can only be in one location at a time. If moving from `Location A` to `Location B` takes 30 minutes and only 10 minutes elapsed this turn, the NPC is placed in `in_transit: { from_location, to_location, remaining_minutes: 20 }` rather than teleporting.
+   - If an off-screen NPC's schedule or travel brings them to the protagonist's location (`arrived_at_protagonist_scene: true`), the Narrator organically brings them into the scene.
+4. **Realistic Action-Based Clock Advancement (`enacted_action_costs`):**
+   - Every turn calculates elapsed minutes from what the player actually did (summing multi-beat commands sequentially):
+     - Short dialogue / minor beat: `10 min`
+     - Eating a meal / snack: `15–30 min` (resets `hunger` toward `Full`/`Sated`)
+     - Toilet / bathing: `10 min` / `20–30 min` (resets `bladder_bowel` / `hygiene`)
+     - Local walk / transit: `10–60 min` (by distance)
+     - Class / work shift / lab assembly / study: `30–90 min`
+     - Daytime nap / Full night's sleep: `30–120 min` / `wakes ~07:00 next morning`
+5. **Dedicated UI Button: `"⏩ Advance Time & Simulate World"` (`advanceTimeAndSimulateWorld`):**
+   - Right in the Top HUD Bar (`[⏩ Advance Time ▾]`: `+15 min`, `+1 hr`, `+3 hrs`, `Until Next Meal`, `Until Evening`, `Until Tomorrow 07:00`, or `Custom Skip`), the user can advance time with one click.
+   - Clicking it advances the clock, updates all 6 qualitative Needs Ladders (`🍽️⚡🧼🚻🔥❤️`), steps off-screen NPCs through their causal chains (generating `offscreen` events, 2-event memories, and End-of-Day **NPC Diaries**), detects if any NPC arrives at the player's location, and has the **Narrator Agent** simulate the entire passage of time in rich sensory prose + render the updated scene via the **Visual Agent**.
+6. **Per-NPC Private Diaries (`NPCDiaryEntry`):**
    - At the **end of each in-game day** (or after a high-importance emotional milestone), active NPCs write an unfiltered **1st-person Diary Entry** synthesizing *both* their on-screen interactions with the protagonist and their off-screen personal life that day, evolving their `private_agenda` for tomorrow:
 ```json
 {

@@ -1,4 +1,5 @@
-import { ChatTurn, NPCCard, NPCMemory, ProtagonistSheet, WorldCard, WorldEvent } from "../types";
+import type { ChatTurn, NPCCard, NPCMemory, ProtagonistSheet, WorldCard, WorldEvent } from "../types/index.ts";
+import { evaluateLorebooksForTurn } from "./lorebook-engine.ts";
 
 export interface PromptStackConfig {
   systemPromptTemplate: string;
@@ -7,6 +8,7 @@ export interface PromptStackConfig {
   activeThreadsLedger?: string[];
   authorsNote?: string;
   maxRecentTurns?: number;
+  currentUserInput?: string;
 }
 
 /**
@@ -77,14 +79,29 @@ export function buildPromptStack(params: {
     .replaceAll("{{protagonist.name}}", world.protagonist.name)
     .replaceAll("{{protagonist.pov_anchor}}", world.protagonist.pov_anchor);
 
-  // [2] WORLD CARD DEFINITION (Static)
+  // Evaluate attached SillyTavern-compatible Lorebooks (World Info)
+  const lorebookEval = evaluateLorebooksForTurn({
+    lorebooks: world.lorebooks ?? [],
+    recentMessages: chatHistory.slice(-6).flatMap((t) => [t.user_input, t.assistant_prose]),
+    currentInput: config.currentUserInput ?? "",
+    currentTurnCount: chatHistory.length + 1,
+  });
+
+  // [2] WORLD CARD DEFINITION + LOREBOOK (Static/Triggered)
   const gateTier = world.knowledge_gates?.current_tier;
   const unlockedLore =
     gateTier && world.knowledge_gates?.tiers[String(gateTier)]
       ? `\n### Active Knowledge Gate (Tier ${gateTier})\nUnlocked Lore: ${world.knowledge_gates.tiers[String(gateTier)].join(", ")}`
       : "";
 
-  const slot2World = `# 🌍 World Card: ${world.name}\n${world.description}\n\n## World Rules\n${world.world_rules}${unlockedLore}\n\n## Protagonist Sheet\n- **Name**: ${world.protagonist.name} ("${world.protagonist.pov_anchor}")\n- **Faceclaim**: ${world.protagonist.faceclaim}`;
+  const loreBefore = lorebookEval.beforeCharBlock
+    ? `\n### 📖 World Info (Before Char Defs)\n${lorebookEval.beforeCharBlock}\n`
+    : "";
+  const loreAfter = lorebookEval.afterCharBlock
+    ? `\n### 📖 Triggered Lorebook Entries\n${lorebookEval.afterCharBlock}`
+    : "";
+
+  const slot2World = `# 🌍 World Card: ${world.name}\n${loreBefore}${world.description}\n\n## World Rules\n${world.world_rules}${unlockedLore}\n\n## Protagonist Sheet\n- **Name**: ${world.protagonist.name} ("${world.protagonist.pov_anchor}")\n- **Faceclaim**: ${world.protagonist.faceclaim}${loreAfter}`;
 
   // [3] LAYERED STORY SUMMARY (Semi-Static, Protagonist-Scoped)
   const slot3Summary =
@@ -137,9 +154,15 @@ export function buildPromptStack(params: {
   const maxTurns = config.maxRecentTurns ?? 10;
   const recentChat = chatHistory.slice(-maxTurns);
 
-  // [7] AUTHOR'S NOTE
-  const slot7AuthorsNote = config.authorsNote
-    ? `# ✍️ Author's Note / Director Steering\n${config.authorsNote}`
+  // [7] AUTHOR'S NOTE + LOREBOOK AN/DEPTH ENTRIES
+  const anParts = [
+    lorebookEval.authorsNoteTopBlock,
+    config.authorsNote,
+    lorebookEval.authorsNoteBottomBlock,
+    lorebookEval.atDepthBlock,
+  ].filter(Boolean);
+  const slot7AuthorsNote = anParts.length
+    ? `# ✍️ Author's Note & Active Depth Lore\n${anParts.join("\n\n")}`
     : "";
 
   // [8] INJECTED LIVE STATE & VISUAL LOCK SNAPSHOT (Right above Post-History)
@@ -178,5 +201,6 @@ ${visualLines}`;
     postHistoryContext: [slot7AuthorsNote, slot8LiveState, slot9PostHistory]
       .filter(Boolean)
       .join("\n\n---\n\n"),
+    activatedLorebookEntries: lorebookEval.activated,
   };
 }

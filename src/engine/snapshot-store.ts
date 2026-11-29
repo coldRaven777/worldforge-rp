@@ -1,4 +1,4 @@
-import { ChatTurn, NPCCard, NPCMemory, TurnSnapshot, WorldCard, WorldEvent } from "../types";
+import type { ChatTurn, NPCCard, NPCMemory, TurnSnapshot, WorldCard, WorldEvent } from "../types/index.ts";
 
 /**
  * Turn-Indexed Snapshot & Timeline Branch Manager.

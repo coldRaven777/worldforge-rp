@@ -1,4 +1,4 @@
-import { NPCCard, NPCDiaryEntry, NPCMemory, WorldEvent } from "../types";
+import type { NPCCard, NPCDiaryEntry, NPCMemory, WorldEvent } from "../types/index.ts";
 
 export interface MemorySynthesizerFn {
   (params: {

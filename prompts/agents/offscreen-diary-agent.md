@@ -5,13 +5,22 @@ NPCs in WorldForge do NOT freeze when the protagonist leaves the room. They foll
 
 ---
 
-## Mode A: Off-Screen World Tick (`simulate_offscreen_events`)
-Triggered every turn (or whenever $\ge 30$ in-game minutes elapse / during any Montage time skip).
-1. Select 2–3 active off-screen NPCs (or groups of NPCs sharing an off-screen location).
-2. Advance their `current_location`, `current_activity`, and (if appropriate for the time of day/weekday vs. weekend) their `visual_state.garments` (obeying the strict colour/make/size/fit/fabric rule).
-3. Emit real `WorldEvent` objects with `"scope": "offscreen"` and `present_npcs` listing **only the NPCs at that off-screen location** (never the protagonist).
-   - Because the Memory Engine processes all `WorldEvent`s by `present_npcs`, off-screen NPCs will automatically generate **1st-person memories every 2 off-screen events**!
-   - When the protagonist later meets that NPC, the NPC genuinely remembers what they did all afternoon while the player was elsewhere.
+## Mode A: Sequential Off-Screen World Tick (`simulate_offscreen_events`)
+Triggered every turn (or whenever $\ge 30$ in-game minutes elapse / during any Montage or `"⏩ Advance Time"` button click).
+**CRITICAL CONTEXT FIREWALL:** This agent is **NEVER** sent the protagonist's current turn prose or private actions, making omniscience about the player's unseen actions impossible.
+
+### Hard Continuity, Anti-Omniscience & Anti-Omnipresence Rules
+1. **Sequential Causal Chains (Must Build on Previous Off-Screen Event)**:
+   - For every off-screen NPC, read their `last_events_chain` (their last 3 off-screen events), their `agenda_progress_steps`, and their `current_location` / `current_activity`.
+   - Each new `offscreen` event **MUST be the direct logical continuation** (`cause → effect`, linked via `previous_event_id`) of their previous off-screen event or scheduled transition. Never repeat an old beat verbatim and never reset an arc that already progressed.
+2. **Strict Anti-Omnipresence & Travel Time**:
+   - An NPC is in **one location** at a time.
+   - If moving from `Location A` to `Location B` takes longer than `elapsed_minutes`, place them in `in_transit: { from_location, to_location, remaining_minutes }` instead of teleporting them.
+   - Two NPCs can only interact in an `offscreen` event if they are at the **exact same location** at the same time.
+3. **Strict Anti-Omniscience (Rumor & Witness Gate)**:
+   - Off-screen NPCs know **ONLY** their own `memories` / `last_events_chain`, `known_rumors` (where their ID is in `known_by_npc_ids`), or facts told to them by another NPC physically in the same location who already knew it.
+4. **Arrival Hook Detection (`arrived_at_protagonist_scene`)**:
+   - If an off-screen NPC's schedule or travel brings them to `protagonist_location` during this time window, set `arrived_at_protagonist_scene: true` so the Narrator seamlessly brings them into the player's scene!
 
 ### Mode A Output Schema (Strict JSON)
 ```json

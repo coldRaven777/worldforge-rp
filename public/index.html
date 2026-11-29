@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WorldForge RP — World-Card Multi-Agent Roleplay Engine</title>
+  <style>
+    :root {
+      --bg-base: #070b09;
+      --bg-panel: #0d1512;
+      --bg-card: #121e19;
+      --bg-card-hover: #172821;
+      --border: #1e352b;
+      --border-bright: #10b981;
+      --accent: #10b981;
+      --accent-dim: rgba(16, 185, 129, 0.14);
+      --accent-hover: #059669;
+      --text-main: #ecfdf5;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --info: #3b82f6;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-base);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Top HUD Bar */
+    .hud-header {
+      background: linear-gradient(180deg, #0f1b16 0%, #0a120f 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .hud-top-row, .hud-bottom-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo {
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 0.4px;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    select, input, textarea {
+      background: #080e0c;
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    select:focus, input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    button {
+      background: var(--bg-card);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+      background: var(--bg-card-hover);
+    }
+
+    button.btn-primary {
+      background: var(--accent);
+      color: #04130d;
+      border-color: var(--accent);
+      font-weight: 700;
+    }
+
+    button.btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .vitals-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .vital-pill {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 11.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .vital-pill strong {
+      color: var(--accent);
+    }
+
+    .time-advance-bar {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: rgba(16, 185, 129, 0.07);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      padding: 3px 8px;
+      border-radius: 8px;
+    }
+
+    /* Main 3-Column Elite Workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(220px, 21%) minmax(380px, 1fr) minmax(260px, 26%);
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    @media (max-width: 960px) {
+      .workspace {
+        grid-template-columns: 1fr 300px;
+      }
+      .pane-left {
+        display: none;
+      }
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      gap: 12px;
+    }
+
+    .pane-left {
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+    }
+
+    .pane-center {
+      background: var(--bg-base);
+      display: flex;
+      flex-direction: column;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .pane-right {
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Center Stage: Scene Render + Chat Stream + Composer */
+    .center-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .scene-visual-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .scene-visual-card img {
+      width: 100%;
+      max-height: 230px;
+      object-fit: cover;
+      display: block;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .turn-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .turn-user {
+      background: rgba(16, 185, 129, 0.1);
+      border-left: 3px solid var(--accent);
+      padding: 8px 12px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: #d1fae5;
+    }
+
+    .turn-prose {
+      font-size: 14.5px;
+      line-height: 1.68;
+      color: #f1f5f9;
+      white-space: pre-wrap;
+    }
+
+    details.sub-drawer {
+      background: rgba(7, 11, 9, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+    }
+
+    details.sub-drawer summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .composer-box {
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+      padding: 12px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .quick-chips {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      color: #a7f3d0;
+      cursor: pointer;
+    }
+
+    .chip:hover {
+      background: rgba(16, 185, 129, 0.22);
+    }
+
+    /* Right Inspector Tabs */
+    .tab-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      background: #080e0c;
+      padding: 4px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .tab-btn {
+      font-size: 11px;
+      padding: 6px 4px;
+      justify-content: center;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+    }
+
+    .tab-btn.active {
+      background: var(--accent);
+      color: #04130d;
+      font-weight: 700;
+    }
+
+    .badge {
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      font-weight: 600;
+    }
+
+    .badge-offscreen {
+      background: rgba(59, 130, 246, 0.14);
+      color: #93c5fd;
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.78);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 24px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-window {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-bright);
+      border-radius: 12px;
+      width: 100%;
+      max-width: 920px;
+      max-height: 88vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .modal-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .small-muted {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .mono-pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      background: #060a08;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      white-space: pre-wrap;
+      color: #cbd5e1;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <!-- TOP HUD BAR -->
+  <header class="hud-header">
+    <div class="hud-top-row">
+      <div class="brand-group">
+        <div class="brand-logo">🌍 WORLDFORGE RP</div>
+        <select id="worldSelect" aria-label="Select Active World Card"></select>
+        <button id="btnNewWorld" title="Create a new World Card from scratch">+ New World Card</button>
+      </div>
+
+      <div class="time-advance-bar">
+        <span style="font-size:12px;font-weight:700;color:#34d399;" id="hudClockDisplay">🕛 --</span>
+        <span style="font-size:12px;color:#cbd5e1;" id="hudLocationDisplay">📍 --</span>
+        <button class="btn-TimeAdv" data-minutes="15" data-label="+15 min">⏩ +15m</button>
+        <button class="btn-TimeAdv" data-minutes="60" data-label="+1 hour">⏩ +1h</button>
+        <button class="btn-TimeAdv" data-minutes="240" data-label="Until Evening (+4h)">🌆 +4h</button>
+        <button class="btn-TimeAdv" data-minutes="540" data-label="Until Tomorrow Morning (Sleep)">🌙 Next Day (Diary)</button>
+      </div>
+
+      <div style="display:flex;gap:6px;">
+        <button id="btnOpenLorebookModal">📖 Lorebook Studio (ST)</button>
+        <button id="btnOpenPromptModal">⚙️ Prompt Studio (9-Slot)</button>
+        <button id="btnOpenProvidersModal">🔌 APIs &amp; Models</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom-row">
+      <div class="vitals-strip" id="vitalsStrip"></div>
+      <div id="statusToast" class="small-muted">Ready · Multi-Agent Pipeline Active</div>
+    </div>
+  </header>
+
+  <!-- 3-COLUMN WORKSPACE -->
+  <main class="workspace">
+    <!-- LEFT SIDEBAR: World Card, Protagonist Visual Lock, Variables & Author's Note -->
+    <aside class="pane pane-left">
+      <div class="card">
+        <div class="card-title">
+          <span>🧑‍🔬 Protagonist &amp; Visual Lock</span>
+          <span class="badge" id="protFaceclaimBadge">Faceclaim</span>
+        </div>
+        <div id="protagonistSummary" class="small-muted"></div>
+        <details class="sub-drawer">
+          <summary>👗 Active Garments &amp; Accessories</summary>
+          <div id="protagonistGarmentsList" style="margin-top:6px;display:flex;flex-direction:column;gap:4px;"></div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>📊 Tracked World Variables</span>
+          <button id="btnSaveVars" style="padding:2px 8px;font-size:11px;">Save</button>
+        </div>
+        <label class="small-muted">Micro Location</label>
+        <input id="inputMicroLocation" type="text" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;">
+          <div>
+            <label class="small-muted">🍽️ Hunger</label>
+            <select id="selVitalHunger" style="width:100%;">
+              <option>Sated</option><option>Full</option><option>Peckish</option><option>Hungry</option><option>Ravenous</option><option>Starving</option>
+            </select>
+          </div>
+          <div>
+            <label class="small-muted">⚡ Energy</label>
+            <select id="selVitalEnergy" style="width:100%;">
+              <option>Rested</option><option>OK</option><option>Tired</option><option>Weary</option><option>Collapsing</option>
+            </select>
+          </div>
+          <div>
+            <label class="small-muted">🧼 Hygiene</label>
+            <select id="selVitalHygiene" style="width:100%;">
+              <option>Fresh</option><option>Clean</option><option>OK</option><option>Sweaty</option><option>Filthy</option>
+            </select>
+          </div>
+          <div>
+            <label class="small-muted">🚻 Bladder</label>
+            <select id="selVitalBladder" style="width:100%;">
+              <option>Fine</option><option>Need</option><option>Urgent</option><option>Emergency</option>
+            </select>
+          </div>
+        </div>
+        <div id="customVarsBox" class="mono-pre" style="max-height:110px;margin-top:4px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>📖 Active ST Lorebooks</span>
+          <button id="btnQuickOpenLorebook" style="padding:2px 8px;font-size:11px;">Manage</button>
+        </div>
+        <div id="leftLorebookSummary" class="small-muted"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>✍️ Author's Note (Slot #7)</span>
+          <button id="btnSaveAuthorsNote" style="padding:2px 8px;font-size:11px;">Update</button>
+        </div>
+        <textarea id="textareaAuthorsNote" rows="3"></textarea>
+      </div>
+    </aside>
+
+    <!-- CENTER STAGE: 3D Scene Render + Prose Stream + Multi-Action Composer -->
+    <section class="pane-center">
+      <div class="center-scroll" id="centerScroll">
+        <div class="scene-visual-card">
+          <img id="sceneRenderImg" alt="Current 3D Scene Visual State" />
+          <div style="padding:10px 14px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-size:12px;font-weight:700;color:var(--accent);">🎨 Visual Agent — Atomic 3D Scene &amp; Character Visual Lock</span>
+              <span class="badge" id="imageProviderBadge">SVG / txt2img Ready</span>
+            </div>
+            <details class="sub-drawer">
+              <summary>Inspect Full Character Visual Lock Lines &amp; txt2img Prompt</summary>
+              <div id="visualLockPreviewBox" class="mono-pre" style="margin-top:6px;"></div>
+            </details>
+          </div>
+        </div>
+
+        <!-- First Message + Chat Turns -->
+        <div id="chatStreamContainer" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+
+      <div class="composer-box">
+        <div class="quick-chips" id="quickChipsBar">
+          <span class="chip" data-prompt="I eat a hot plate of bifanas, take off my jacket, and ask Kateryna Korolova about the Kerr anomaly script.">⚡ Multi-Beat + Outfit + Kateryna</span>
+          <span class="chip" data-prompt="I speak with Kateryna Korolova about the ferry terminal signal, then calibrate the CRT coils.">🧠 Trigger 2nd Event → Synthesize Memory</span>
+          <span class="chip" data-prompt="I approach Inspector Sofia at the workbench and ask what she saw at the docks.">👤 Spawn New NPC on the Fly (Sofia)</span>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <textarea id="chatInput" rows="2" placeholder="Enter your action or multi-action command (e.g., 'I walk to the table, take off my cloak, and ask Daphne about the third-floor corridor')..." style="flex:1;"></textarea>
+          <button id="btnSendTurn" class="btn-primary" style="padding:0 20px;font-size:14px;">Send Turn ⏎</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT INSPECTOR: NPCs & Voice Overrides, NPC Diaries, Events/Memories, 9-Slot Prompt Preview -->
+    <aside class="pane pane-right">
+      <div class="tab-bar">
+        <button class="tab-btn active" data-tab="npcs">👥 NPCs &amp; Voices</button>
+        <button class="tab-btn" data-tab="diaries">📔 Diaries</button>
+        <button class="tab-btn" data-tab="events">📜 Events (2→1)</button>
+        <button class="tab-btn" data-tab="prompt">🧠 9-Slot Stack</button>
+      </div>
+
+      <div id="rightTabContent" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </aside>
+  </main>
+
+  <!-- MODAL 1: SILLYTAVERN LOREBOOK STUDIO -->
+  <div class="modal-backdrop" id="modalLorebook">
+    <div class="modal-window">
+      <div class="modal-header">
+        <span>📖 SillyTavern Lorebook (World Info) Studio — Import / Create / Export</span>
+        <button data-close-modal="modalLorebook">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="card">
+          <div class="card-title">
+            <span>Add New Lorebook Entry (100% SillyTavern Schema)</span>
+            <a id="linkExportLorebook" href="/api/lorebook/export/0" target="_blank" style="color:var(--accent);font-size:12px;">⬇️ Export SillyTavern JSON</a>
+          </div>
+          <div style="display:grid;grid-template-columns:2fr 2fr 1fr 1fr;gap:8px;">
+            <input id="lbComment" placeholder="Comment / Memo (e.g. Ministry Auror Office)" />
+            <input id="lbKeys" placeholder="Primary Keys (comma-sep or /regex/i)" />
+            <input id="lbSecondaryKeys" placeholder="Secondary Keys (optional)" />
+            <select id="lbSelectiveLogic">
+              <option value="0">AND ANY (0)</option>
+              <option value="1">NOT ALL (1)</option>
+              <option value="2">NOT ANY (2)</option>
+              <option value="3">AND ALL (3)</option>
+            </select>
+          </div>
+          <textarea id="lbContent" rows="2" placeholder="Standalone present-tense lore content injected into prompt when triggered..."></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <label class="small-muted"><input type="checkbox" id="lbConstant" /> 🔵 Constant Entry (always active)</label>
+            <button id="btnAddLorebookEntry" class="btn-primary">+ Add Lorebook Entry</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Import Existing SillyTavern World Info JSON</span></div>
+          <textarea id="lbImportJson" rows="3" placeholder='Paste SillyTavern Lorebook JSON here ({"entries": {"0": {"uid": 0, "key": [...], "content": "..."}}})'></textarea>
+          <button id="btnImportLorebookJson">📥 Import SillyTavern Lorebook JSON</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Current Lorebook Entries</span></div>
+          <div id="lorebookEntriesList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: 9-SLOT EDITABLE PROMPT STUDIO -->
+  <div class="modal-backdrop" id="modalPrompts">
+    <div class="modal-window">
+      <div class="modal-header">
+        <span>⚙️ Editable Prompt Studio — System, Post-History &amp; Multi-Agent Prompts</span>
+        <button data-close-modal="modalPrompts">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <label class="small-muted">Slot [1] System Prompt (Simulation &amp; Behavior Rules Only)</label>
+        <textarea id="editSystemPrompt" rows="6"></textarea>
+        <label class="small-muted">Slot [9] Post-History Prompt (Visual Lock, Thought/Off-Screen Rules &amp; Self-Checklist)</label>
+        <textarea id="editPostHistoryPrompt" rows="6"></textarea>
+        <label class="small-muted">Agent Prompt: 2-Event → 1st-Person Memory Synthesizer</label>
+        <textarea id="editMemorySynthPrompt" rows="4"></textarea>
+        <button id="btnSavePrompts" class="btn-primary">💾 Save All Editable Prompts</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: LLM & IMAGE PROVIDERS (NanoGPT, OpenRouter, fal.ai, Local ComfyUI, Graydient AI) -->
+  <div class="modal-backdrop" id="modalProviders">
+    <div class="modal-window">
+      <div class="modal-header">
+        <span>🔌 Native LLM &amp; Image Providers (OpenRouter, NanoGPT, fal.ai, Local ComfyUI, Graydient AI)</span>
+        <button data-close-modal="modalProviders">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="card">
+          <div class="card-title"><span>LLM Provider Routing</span></div>
+          <label class="small-muted">
+            <input type="checkbox" id="chkUseLiveLLM" /> Enable Live External API Calls (Unchecked = Instant Local Multi-Agent Simulation Mode)
+          </label>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px;">
+            <div>
+              <label class="small-muted">Provider</label>
+              <select id="selLlmProvider" style="width:100%;">
+                <option value="openrouter">OpenRouter (Native + KV Cache)</option>
+                <option value="nanogpt">NanoGPT (Native API)</option>
+              </select>
+            </div>
+            <div>
+              <label class="small-muted">Chat Agent Model</label>
+              <input id="inputChatModel" style="width:100%;" value="anthropic/claude-3.7-sonnet" />
+            </div>
+            <div>
+              <label class="small-muted">API Key</label>
+              <input id="inputLlmApiKey" type="password" style="width:100%;" placeholder="sk-or-... or NanoGPT key" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>txt2img Image Generation Provider</span></div>
+          <select id="selImageProvider" style="width:100%;">
+            <option value="svg_preview">Built-in 3D Scene SVG Visualizer + txt2img Prompt</option>
+            <option value="fal">fal.ai (Flux Pro / Dev / Custom LoRA)</option>
+            <option value="comfyui">Local ComfyUI (http://127.0.0.1:8188 Workflow API)</option>
+            <option value="graydient">Graydient AI (v3 SSE Stream + /render/{hash} Poll Hybrid)</option>
+          </select>
+        </div>
+
+        <button id="btnSaveProviders" class="btn-primary">💾 Save Provider Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: CREATE NEW WORLD CARD -->
+  <div class="modal-backdrop" id="modalNewWorld">
+    <div class="modal-window">
+      <div class="modal-header">
+        <span>🌍 Create New World Card</span>
+        <button data-close-modal="modalNewWorld">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <input id="nwName" placeholder="World Name (e.g., Spider-Man Noir 1933 / Naruto Konoha AU)" />
+        <textarea id="nwDesc" rows="2" placeholder="World Description & Setting Premise..."></textarea>
+        <textarea id="nwRules" rows="2" placeholder="World Rules & Knowledge Gates..."></textarea>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+          <input id="nwProtName" placeholder="Protagonist Name" value="Miguel Borges" />
+          <input id="nwPovAnchor" placeholder="POV Anchor" value="the borges" />
+          <input id="nwFaceclaim" placeholder="Mandatory Real Actor Faceclaim" value="Brendan Fraser" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <input id="nwMacroLoc" placeholder="Macro Location" value="New York City, 1933" />
+          <input id="nwMicroLoc" placeholder="Starting Micro Location" value="42nd Street Rooftop" />
+        </div>
+        <textarea id="nwFirstMsg" rows="3" placeholder="First Message (Opening scene sensory prose)..."></textarea>
+        <button id="btnCreateWorldSubmit" class="btn-primary">🚀 Create &amp; Launch World Card</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

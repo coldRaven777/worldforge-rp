@@ -4,10 +4,10 @@ import {
   ENERGY_RUNGS,
   HUNGER_RUNGS,
   HYGIENE_RUNGS,
-  NPCCard,
-  ProtagonistSheet,
-  VitalsLadders,
-} from "../types";
+  type NPCCard,
+  type ProtagonistSheet,
+  type VitalsLadders,
+} from "../types/index.ts";
 
 const COLOUR_WORDS_REGEX =
   /\b(black|white|grey|gray|charcoal|slate|silver|gold|golden|red|crimson|scarlet|burgundy|maroon|pink|rose|orange|amber|rust|yellow|cream|ivory|beige|tan|khaki|brown|chocolate|mahogany|bronze|copper|green|emerald|olive|forest|sage|mint|lime|teal|cyan|turquoise|blue|navy|cobalt|sapphire|indigo|denim|sky-blue|light-blue|dark-blue|purple|violet|lavender|plum|magenta|lilac|faded-black|faded-blue|faded-navy|off-white|dark-green|dark-grey|dark-brown)\b/i;
