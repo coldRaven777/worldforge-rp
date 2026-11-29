@@ -1,6 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import type {
@@ -549,59 +550,7 @@ async function generateLiveSceneImageOnTheFly(
       const liveImg = await generateSceneImage(imgConfig, { positivePrompt: txt2imgPrompt });
       if (liveImg.imageUrl) return liveImg.imageUrl;
     } catch (err) {
-      console.error("Configured image provider failed, falling back to OpenRouter txt2img:", err);
-    }
-  }
-
-  // On-the-fly full-scene AI generation (environment + all present characters) via OpenRouter txt2img
-  if (providerSettings.useLiveLLM && providerSettings.chatAgent.apiKey) {
-    try {
-      // Sanitize actor names, numeric minor ages, and firearm words ONLY for Gemini's safety filter so it renders the full scene + characters without refusal
-      const sanitizedForGemini = txt2imgPrompt
-        .replace(/portrayed by [^,]+,\s*/gi, "")
-        .replace(/face:\s*[^,]+,\s*/gi, "")
-        .replace(/\b1[0-7]\s*(?:years old)?,\s*(male|female)/gi, "young $1")
-        .replace(/\b(?:double-barrelled\s+)?(?:hunting\s+)?rifle\b/gi, "twisted metal rod");
-      const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${providerSettings.chatAgent.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "google/gemini-2.5-flash-image",
-          modalities: ["image", "text"],
-          messages: [
-            {
-              role: "user",
-              content: `Generate a cinematic 16:9 widescreen fantasy book illustration of this roleplay scene, showing the background environment and all characters in the scene with their physical appearance and clothing: ${sanitizedForGemini}`,
-            },
-          ],
-        }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as {
-          choices?: Array<{
-            message?: { images?: Array<{ image_url?: { url?: string } }> };
-          }>;
-        };
-        const dataUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-        if (dataUrl && dataUrl.startsWith("data:image/")) {
-          const match = dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
-          if (match) {
-            const ext = match[1] === "jpeg" ? "jpg" : match[1];
-            const buf = Buffer.from(match[2], "base64");
-            const genDir = path.join(__dirname, "public", "generated");
-            if (!fs.existsSync(genDir)) fs.mkdirSync(genDir, { recursive: true });
-            const fileName = `scene_${Date.now()}.${ext}`;
-            fs.writeFileSync(path.join(genDir, fileName), buf);
-            return `/generated/${fileName}`;
-          }
-          return dataUrl;
-        }
-      }
-    } catch (err) {
-      console.error("OpenRouter live scene image generation error:", err);
+      console.error("Configured image provider error:", err);
     }
   }
   return fallbackUrl;
@@ -1483,8 +1432,138 @@ const server = http.createServer(async (req, res) => {
         const fresh = initSession(targetSession.world, Boolean(body.startCampaign ?? false));
         sessions.set(targetId, fresh);
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(sessions.get(activeWorldId)!)));
+      return;
+    }
+
+    // START A BRAND-NEW ROLEPLAY PLAYTHROUGH FROM ANY WORLD CARD
+    if (req.method === "POST" && url.pathname === "/api/roleplay/start-new") {
+      const body = await readBody(req);
+      const sourceId = String(body.worldId || activeWorldId);
+      const sourceSession = sessions.get(sourceId);
+      if (!sourceSession) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Source World Card not found" }));
+        return;
+      }
+      // If the source session hasn't started yet or has 0 turns, simply start it at Turn #0
+      if (!sourceSession.hasStarted || sourceSession.chatHistory.length === 0 || body.overwriteExisting === true) {
+        const fresh = initSession(sourceSession.world, true);
+        // Preserve initial seed/opening NPCs
+        if ((sourceSession.world.seed_npcs || []).length === 0 && sourceSession.npcs.length > 0) {
+          fresh.npcs = structuredClone(sourceSession.npcs).map((n) => ({
+            ...n,
+            memories: [],
+            unconsolidated_event_ids: [],
+            diary_entries: [],
+          }));
+        }
+        sessions.set(sourceId, fresh);
+        activeWorldId = sourceId;
+        saveUserStoreToDisk();
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(buildClientState(fresh)));
+        return;
+      }
+      // Otherwise create a new parallel playthrough session from the World Card template!
+      const newId = `world_${Date.now()}`;
+      const baseName = sourceSession.world.name.replace(/\s*\[(?:Run|Branch).*?\]$/i, "");
+      const clonedCard = structuredClone(sourceSession.world);
+      clonedCard.id = newId;
+      clonedCard.name = `${baseName} [New Run]`;
+      const newSess = initSession(clonedCard, true);
+      if (newSess.npcs.length === 0 && sourceSession.npcs.length > 0) {
+        newSess.npcs = structuredClone(sourceSession.npcs).map((n) => ({
+          ...n,
+          memories: [],
+          unconsolidated_event_ids: [],
+          diary_entries: [],
+        }));
+      }
+      sessions.set(newId, newSess);
+      activeWorldId = newId;
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(newSess)));
+      return;
+    }
+
+    // BRANCH / FORK AN EXISTING ROLEPLAY SESSION AT ANY TURN
+    if (req.method === "POST" && url.pathname === "/api/roleplay/branch") {
+      const body = await readBody(req);
+      const sourceId = String(body.worldId || activeWorldId);
+      const sourceSession = sessions.get(sourceId);
+      if (!sourceSession) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Source roleplay not found" }));
+        return;
+      }
+      const maxTurn = sourceSession.chatHistory.at(-1)?.turn_id ?? 0;
+      const targetTurnId = typeof body.targetTurnId === "number" ? body.targetTurnId : maxTurn;
+      const newId = `world_${Date.now()}`;
+      const baseName = sourceSession.world.name.replace(/\s*\[(?:Run|Branch).*?\]$/i, "");
+      const branchLabel = String(body.branchName || `Branch @ Turn #${targetTurnId}`);
+
+      const branchedWorld = structuredClone(sourceSession.world);
+      branchedWorld.id = newId;
+      branchedWorld.name = `${baseName} [${branchLabel}]`;
+
+      const branchedSession = initSession(branchedWorld, true);
+      branchedSession.chatHistory = structuredClone(
+        sourceSession.chatHistory.filter((t) => t.turn_id <= targetTurnId)
+      );
+      branchedSession.events = structuredClone(
+        sourceSession.events.filter((e) => e.turn_id <= targetTurnId)
+      );
+      branchedSession.npcs = structuredClone(sourceSession.npcs).map((npc) => ({
+        ...npc,
+        memories: (npc.memories || []).filter((m) => m.created_at_turn_id <= targetTurnId),
+        diary_entries: (npc.diary_entries || []).filter((d) => d.created_at_turn_id <= targetTurnId),
+      }));
+      branchedSession.macroStorySummary = sourceSession.macroStorySummary;
+      branchedSession.activeThreadsLedger = structuredClone(sourceSession.activeThreadsLedger);
+      branchedSession.authorsNote = sourceSession.authorsNote;
+      branchedSession.lastPlayedAt = new Date().toISOString();
+
+      sessions.set(newId, branchedSession);
+      activeWorldId = newId;
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(branchedSession)));
+      return;
+    }
+
+    // DELETE AN ONGOING ROLEPLAY PLAYTHROUGH (Reset campaign or delete branch)
+    if (req.method === "POST" && url.pathname === "/api/roleplay/delete") {
+      const body = await readBody(req);
+      const targetId = String(body.worldId || activeWorldId);
+      const targetSession = sessions.get(targetId);
+      if (targetSession) {
+        const isBranchOrRun = /\[(?:New Run|Branch.*?)\]$/i.test(targetSession.world.name);
+        if (isBranchOrRun && sessions.size > 1) {
+          // Delete the branched/secondary run completely
+          sessions.delete(targetId);
+          if (activeWorldId === targetId) {
+            activeWorldId = Array.from(sessions.keys())[0] ?? "";
+          }
+        } else {
+          // Reset theOngoing Roleplay session back to unstarted Turn #0 while preserving the World Card in the library!
+          targetSession.chatHistory = [];
+          targetSession.events = [];
+          targetSession.hasStarted = false;
+          for (const npc of targetSession.npcs) {
+            npc.memories = [];
+            npc.unconsolidated_event_ids = [];
+            npc.diary_entries = [];
+          }
+        }
+        saveUserStoreToDisk();
+      }
+      const nextSess = sessions.get(activeWorldId) ?? fallbackSession;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(nextSess)));
       return;
     }
 
@@ -2141,6 +2220,21 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       if (typeof body.imageProviderType === "string") {
         providerSettings.imageProviderType = body.imageProviderType as typeof providerSettings.imageProviderType;
       }
+      if (typeof body.graydientApiKey === "string" && body.graydientApiKey.trim()) {
+        providerSettings.graydientApiKey = body.graydientApiKey.trim();
+      }
+      if (typeof body.graydientWorkflow === "string" && body.graydientWorkflow.trim()) {
+        providerSettings.graydientWorkflow = body.graydientWorkflow.trim();
+      }
+      if (typeof body.falApiKey === "string" && body.falApiKey.trim()) {
+        providerSettings.falApiKey = body.falApiKey.trim();
+      }
+      if (typeof body.falEndpoint === "string" && body.falEndpoint.trim()) {
+        providerSettings.falEndpoint = body.falEndpoint.trim();
+      }
+      if (typeof body.comfyBaseUrl === "string" && body.comfyBaseUrl.trim()) {
+        providerSettings.comfyBaseUrl = body.comfyBaseUrl.trim();
+      }
       if (body.chatAgent && typeof body.chatAgent === "object") {
         const ca = body.chatAgent as Record<string, unknown>;
         providerSettings.chatAgent = {
@@ -2199,6 +2293,190 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       return;
     }
 
+    // REAL LOCAL PIPER NEURAL TTS ENDPOINT (POST /api/tts/speak)
+    if (req.method === "POST" && url.pathname === "/api/tts/speak") {
+      const body = await readBody(req);
+      const rawText = String(body.text ?? "").trim();
+      if (!rawText) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "text is required" }));
+        return;
+      }
+      const voiceId = String(body.voiceId || "piper_en_US-lessac-high");
+      const speed = Number(body.speed || 1.0);
+      const lengthScale = Math.max(0.5, Math.min(2.0, Number((1.0 / speed).toFixed(2))));
+
+      const voicesDir = path.join(__dirname, "piper", "voices");
+      let modelFile = "en_US-lessac-medium.onnx";
+      if (/northern_english_male|marcus|ryan|guy|david|male/i.test(voiceId)) {
+        modelFile = "en_GB-northern_english_male-medium.onnx";
+      } else if (/alba|sonia|british|en_gb/i.test(voiceId)) {
+        modelFile = "en_GB-alba-medium.onnx";
+      }
+      const modelPath = path.join(voicesDir, modelFile);
+      const piperExe = path.join(__dirname, "piper", "piper.exe");
+
+      if (!fs.existsSync(piperExe) || !fs.existsSync(modelPath)) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Local Piper TTS binary or voice model not found" }));
+        return;
+      }
+
+      const genDir = path.join(__dirname, "public", "generated");
+      if (!fs.existsSync(genDir)) fs.mkdirSync(genDir, { recursive: true });
+      const wavFile = `tts_${Date.now()}.wav`;
+      const wavPath = path.join(genDir, wavFile);
+
+      // Clean markdown / excess newlines for smooth Piper synthesis
+      const cleanSpeechText = rawText
+        .replace(/[*_~`#]+/g, "")
+        .replace(/\r?\n+/g, " ")
+        .trim();
+
+      await new Promise<void>((resolve, reject) => {
+        const proc = spawn(
+          piperExe,
+          ["-m", modelPath, "-f", wavPath, "--length_scale", String(lengthScale)],
+          { cwd: path.join(__dirname, "piper"), stdio: ["pipe", "ignore", "pipe"] }
+        );
+        let stderr = "";
+        proc.stderr.on("data", (d) => (stderr += d.toString()));
+        proc.on("error", reject);
+        proc.on("close", (code) => {
+          if (code === 0 && fs.existsSync(wavPath)) resolve();
+          else reject(new Error(`Piper exited with code ${code}: ${stderr}`));
+        });
+        proc.stdin.write(cleanSpeechText + "\n");
+        proc.stdin.end();
+      });
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          audioUrl: `/generated/${wavFile}`,
+          voiceModel: modelFile.replace(/\.onnx$/, ""),
+        })
+      );
+      return;
+    }
+
+    // EDIT OR DELETE EVENTS (POST /api/event/update & POST /api/event/delete)
+    if (req.method === "POST" && url.pathname === "/api/event/update") {
+      const body = await readBody(req);
+      const eventId = Number(body.id);
+      const ev = session.events.find((e) => e.id === eventId);
+      if (!ev) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Event not found" }));
+        return;
+      }
+      if (typeof body.content === "string") ev.content = body.content.trim();
+      if (body.scope === "onscreen" || body.scope === "offscreen") ev.scope = body.scope;
+      if (typeof body.ingame_date === "string" && body.ingame_date.trim()) {
+        ev.ingame_date = body.ingame_date.trim();
+      }
+      if (typeof body.location === "string") ev.location = body.location.trim();
+      if (Array.isArray(body.present_npcs)) {
+        ev.present_npcs = body.present_npcs.map(String).filter(Boolean);
+      } else if (typeof body.present_npcs_text === "string") {
+        ev.present_npcs = body.present_npcs_text
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/event/delete") {
+      const body = await readBody(req);
+      const eventId = Number(body.id);
+      session.events = session.events.filter((e) => e.id !== eventId);
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    // EDIT, DELETE OR ADD NPC MEMORIES (POST /api/npc/memory/update, /delete, /add)
+    if (req.method === "POST" && url.pathname === "/api/npc/memory/update") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const memoryId = Number(body.memoryId);
+      const npc = session.npcs.find((n) => n.id === npcId);
+      const mem = npc?.memories.find((m) => m.id === memoryId);
+      if (!npc || !mem) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "NPC or Memory not found" }));
+        return;
+      }
+      if (typeof body.content === "string") mem.content = body.content.trim();
+      if (typeof body.datetime === "string" && body.datetime.trim()) {
+        mem.datetime = body.datetime.trim();
+      }
+      if (Array.isArray(body.tags)) {
+        mem.tags = body.tags.map(String).filter(Boolean);
+      } else if (typeof body.tags_text === "string") {
+        mem.tags = body.tags_text
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/npc/memory/delete") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const memoryId = Number(body.memoryId);
+      const npc = session.npcs.find((n) => n.id === npcId);
+      if (npc) {
+        npc.memories = npc.memories.filter((m) => m.id !== memoryId);
+        saveUserStoreToDisk();
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/npc/memory/add") {
+      const body = await readBody(req);
+      const npcId = String(body.npcId ?? "");
+      const npc = session.npcs.find((n) => n.id === npcId);
+      if (!npc) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "NPC not found" }));
+        return;
+      }
+      const nextId =
+        Math.max(
+          600,
+          ...session.npcs.flatMap((n) => n.memories.map((m) => m.id))
+        ) + 1;
+      npc.memories.push({
+        id: nextId,
+        npc_id: npc.id,
+        created_at_turn_id: session.chatHistory.length,
+        branch_id: session.branchId,
+        source_event_ids: [],
+        content: String(body.content || "I remember what happened in the scene."),
+        datetime: String(body.datetime || `${session.world.tracked_variables.ingame_datetime.split(",")[0]} night`),
+        tags: String(body.tags_text || "custom")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
     // Serve static frontend files from ./public
     const publicDir = path.join(__dirname, "public");
     const filePath =
@@ -2217,6 +2495,8 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         ".jpg": "image/jpeg",
         ".jpeg": "image/jpeg",
         ".webp": "image/webp",
+        ".wav": "audio/wav",
+        ".mp3": "audio/mpeg",
       };
       res.writeHead(200, { "Content-Type": mimeMap[ext] ?? "text/plain" });
       res.end(fs.readFileSync(filePath));

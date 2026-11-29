@@ -22,82 +22,90 @@ function setStatus(msg) {
   if (el) el.textContent = msg;
 }
 
-function speakTextWithVoiceConfig(text, voiceConfig, speakerName = "Narrator") {
+let activeAudioPlayer = null;
+let eventSearchQuery = "";
+let eventScopeFilter = "all"; // "all" | "onscreen" | "offscreen"
+let eventRecentLimit = 10; // Show 10 most recent events by default so 100+ events never clutter the panel
+let editingEventId = null;
+let editingMemoryKey = null; // `${npcId}::${memoryId}`
+
+function stopSpeakingAudio() {
+  if (activeAudioPlayer) {
+    try {
+      activeAudioPlayer.pause();
+      activeAudioPlayer.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activeAudioPlayer = null;
+  }
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+  isSpeakingNow = false;
+  const waveEl = document.getElementById("vnTtsWave");
+  if (waveEl) waveEl.style.display = "none";
+  const stopBtn = document.getElementById("btnVnStopMsg");
+  if (stopBtn) stopBtn.style.display = "none";
+}
+
+async function speakTextWithVoiceConfig(text, voiceConfig, speakerName = "Narrator") {
   if (!text) return;
+  stopSpeakingAudio();
+
+  // Instantiate Audio synchronously on the user-gesture frame so async fetch never loses autoplay permission
+  const audio = new Audio();
+  activeAudioPlayer = audio;
+
   const cfg = voiceConfig || {
     provider: defaultTtsEngine,
     voice_id: defaultTtsEngine === "piper" ? "piper_en_US-lessac-high" : "inworld_marcus",
     pitch: 1.0,
     speed: 1.0,
   };
-  const targetLang =
-    cfg.voice_id && cfg.voice_id.includes("en_GB")
-      ? "en-GB"
-      : "en-US";
 
   isSpeakingNow = true;
-  setStatus(
-    `🔊 ${speakerName} · [${(cfg.provider || defaultTtsEngine).toUpperCase()} · ${cfg.voice_id} · ${targetLang}]`
-  );
+  setStatus(`🔊 Synthesizing ${speakerName} via Local Piper Neural TTS (${cfg.voice_id})...`);
   const waveEl = document.getElementById("vnTtsWave");
   if (waveEl) waveEl.style.display = "inline-flex";
+  const stopBtn = document.getElementById("btnVnStopMsg");
+  if (stopBtn) stopBtn.style.display = "inline-flex";
 
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
-    const runSpeak = () => {
-      try {
-        window.speechSynthesis.cancel();
-        const voices = window.speechSynthesis.getVoices() || [];
-        // STRICT ENGLISH VOICE FILTER: Never allow OS-locale Portuguese (pt-PT/pt-BR) voice to read English text!
-        const englishVoices = voices.filter((v) => /^en[-_]/i.test(v.lang));
-        if (voices.length > 0 && englishVoices.length === 0) {
-          isSpeakingNow = false;
-          if (waveEl) waveEl.style.display = "none";
-          setStatus(`🔇 No English TTS voice installed in browser (blocked non-English OS voice)`);
-          return;
-        }
-
-        const wantFemale = /lessac|alba|ashley|elena|sonia|bella|female/i.test(cfg.voice_id || "");
-        const preferredVoice =
-          englishVoices.find(
-            (v) =>
-              v.lang.toLowerCase() === targetLang.toLowerCase() &&
-              (wantFemale
-                ? /zira|aria|jenny|sonia|libby|hazel|susan|female|google us english/i.test(v.name)
-                : /david|guy|ryan|george|mark|male/i.test(v.name))
-          ) ||
-          englishVoices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
-          englishVoices[0];
-
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = preferredVoice ? preferredVoice.lang : targetLang;
-        if (preferredVoice) {
-          utter.voice = preferredVoice;
-        }
-        utter.pitch = Number(cfg.pitch || 1.0);
-        utter.rate = Number(cfg.speed || 1.0);
-        utter.onend = () => {
-          isSpeakingNow = false;
-          if (waveEl) waveEl.style.display = "none";
-        };
-        utter.onerror = () => {
-          isSpeakingNow = false;
-          if (waveEl) waveEl.style.display = "none";
-        };
-        window.speechSynthesis.speak(utter);
-      } catch {
+  try {
+    const resp = await api("/api/tts/speak", "POST", {
+      text,
+      voiceId: cfg.voice_id,
+      speed: Number(cfg.speed || 1.0),
+      pitch: Number(cfg.pitch || 1.0),
+    });
+    if (resp && resp.audioUrl) {
+      setStatus(`🔊 Playing ${speakerName} · [Piper TTS · ${resp.voiceModel}]`);
+      audio.src = resp.audioUrl;
+      audio.onended = () => {
         isSpeakingNow = false;
+        activeAudioPlayer = null;
         if (waveEl) waveEl.style.display = "none";
-      }
-    };
-
-    if (window.speechSynthesis.getVoices().length === 0) {
-      window.speechSynthesis.onvoiceschanged = () => {
-        window.speechSynthesis.onvoiceschanged = null;
-        runSpeak();
+        if (stopBtn) stopBtn.style.display = "none";
       };
-    } else {
-      runSpeak();
+      audio.onerror = () => {
+        isSpeakingNow = false;
+        activeAudioPlayer = null;
+        if (waveEl) waveEl.style.display = "none";
+        if (stopBtn) stopBtn.style.display = "none";
+      };
+      await audio.play();
+      return;
     }
+  } catch (err) {
+    console.error("Local Piper TTS synthesis error:", err);
+    isSpeakingNow = false;
+    if (waveEl) waveEl.style.display = "none";
+    if (stopBtn) stopBtn.style.display = "none";
+    setStatus(`🔇 Piper TTS error: ${err.message || err}`);
   }
 }
 
@@ -208,8 +216,10 @@ function renderDashboardView(vp) {
                       </div>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                      <button class="btn-emerald btn-resume-world" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">▶ Resume Roleplay</button>
-                      <button class="btn-reset-world" data-world-id="${w.id}" title="Reset campaign back to Turn #0">↺ Reset</button>
+                      <button class="btn-emerald btn-resume-world" data-world-id="${w.id}" style="flex:1;min-width:130px;justify-content:center;">▶ Resume</button>
+                      <button class="btn-branch-world" data-world-id="${w.id}" title="Fork / Branch this roleplay at Turn #${w.turnCount}">🌿 Branch</button>
+                      <button class="btn-start-fresh-world" data-world-id="${w.id}" title="Start a brand-new playthrough from Turn #0">➕ New Run</button>
+                      <button class="btn-delete-rp-world" data-world-id="${w.id}" style="color:#f87171;" title="Delete this ongoing roleplay playthrough">🗑️ Delete Roleplay</button>
                     </div>
                   </div>`
                   )
@@ -246,8 +256,8 @@ function renderDashboardView(vp) {
                       </div>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                      <button class="btn-emerald btn-start-world" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">▶ Start New Roleplay</button>
-                      <button class="btn-edit-world" data-world-id="${w.id}">Edit Card</button>
+                      <button class="btn-emerald btn-start-fresh-world" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">➕ Start New Roleplay</button>
+                      <button class="btn-edit-world" data-world-id="${w.id}">✏️ Edit Card</button>
                     </div>
                   </div>`
                   )
@@ -271,30 +281,40 @@ function renderDashboardView(vp) {
     btnEmptyCreate.addEventListener("click", () => switchView("worlds", "create"));
   }
 
-  vp.querySelectorAll(".btn-start-world").forEach((btn) => {
+  vp.querySelectorAll(".btn-start-fresh-world").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const worldId = btn.getAttribute("data-world-id");
-      appState = await api("/api/world/switch", "POST", { worldId, startCampaign: true });
+      vnViewingTurnIndex = null;
+      appState = await api("/api/roleplay/start-new", "POST", { worldId });
+      setStatus(`➕ Started new roleplay "${appState.world.name}"`);
       switchView("vn");
-      if (autoReadTts) {
-        speakTextWithVoiceConfig(appState.world.first_message, null, "Narrator");
-      }
     });
   });
 
   vp.querySelectorAll(".btn-resume-world").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const worldId = btn.getAttribute("data-world-id");
+      vnViewingTurnIndex = null;
       appState = await api("/api/world/switch", "POST", { worldId, startCampaign: true });
       switchView("vn");
     });
   });
 
-  vp.querySelectorAll(".btn-reset-world").forEach((btn) => {
+  vp.querySelectorAll(".btn-branch-world").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const worldId = btn.getAttribute("data-world-id");
-      appState = await api("/api/world/switch", "POST", { worldId, resetCampaign: true });
-      setStatus("↺ Campaign reset to Turn #0");
+      vnViewingTurnIndex = null;
+      appState = await api("/api/roleplay/branch", "POST", { worldId });
+      setStatus(`🌿 Branched roleplay into "${appState.world.name}"`);
+      switchView("vn");
+    });
+  });
+
+  vp.querySelectorAll(".btn-delete-rp-world").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const worldId = btn.getAttribute("data-world-id");
+      appState = await api("/api/roleplay/delete", "POST", { worldId });
+      setStatus("🗑️ Deleted ongoing roleplay playthrough");
       renderAll();
     });
   });
@@ -416,11 +436,13 @@ function renderVisualNovelView(vp) {
                 ${currentStep === 0 ? `Opening Scene (0/${totalSteps})` : `Turn #${displayedTurn.turn_id} (${currentStep}/${totalSteps})`}
               </span>
               <button id="btnVnNextTurn" style="padding:3px 8px;font-size:11px;" ${currentStep >= totalSteps ? "disabled" : ""} title="View next message">Next ▶</button>
+              <button id="btnVnBranchHere" style="padding:3px 8px;font-size:11px;" title="Fork / Branch a new roleplay from this turn">🌿 Branch</button>
               ${
                 displayedTurn
                   ? `<button id="btnVnUndoLast" style="padding:3px 8px;font-size:11px;" title="Swipe / Rollback before this turn">↩️ Undo</button>`
                   : ""
               }
+              <button id="btnVnDeleteRoleplay" style="padding:3px 8px;font-size:11px;color:#f87171;" title="Delete / Reset this roleplay playthrough">🗑️ Delete RP</button>
             </div>
           </div>
 
@@ -478,14 +500,27 @@ function renderVisualNovelView(vp) {
   });
 
   document.getElementById("btnVnStopMsg").addEventListener("click", () => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    isSpeakingNow = false;
-    const waveEl = document.getElementById("vnTtsWave");
-    if (waveEl) waveEl.style.display = "none";
-    document.getElementById("btnVnStopMsg").style.display = "none";
+    stopSpeakingAudio();
     setStatus("⏹️ Stopped audio playback");
+  });
+
+  document.getElementById("btnVnBranchHere").addEventListener("click", async () => {
+    const targetTurnId = displayedTurn ? displayedTurn.turn_id : 0;
+    vnViewingTurnIndex = null;
+    appState = await api("/api/roleplay/branch", "POST", {
+      worldId: appState.activeWorldId,
+      targetTurnId,
+    });
+    setStatus(`🌿 Branched roleplay at Turn #${targetTurnId} → "${appState.world.name}"`);
+    renderAll();
+  });
+
+  document.getElementById("btnVnDeleteRoleplay").addEventListener("click", async () => {
+    stopSpeakingAudio();
+    vnViewingTurnIndex = null;
+    appState = await api("/api/roleplay/delete", "POST", { worldId: appState.activeWorldId });
+    setStatus("🗑️ Deleted current roleplay playthrough");
+    switchView("dashboard");
   });
 
   document.getElementById("btnVnPrevTurn").addEventListener("click", () => {
@@ -714,17 +749,42 @@ function renderInspectorDrawer() {
             </div>
 
             <div style="border-top:1px solid var(--border-subtle);padding-top:8px;">
-              <div class="field-label">🧠 Segregated 1st-Person Memories (${npc.memories.length} · Buffer: ${npc.unconsolidated_event_ids.length}/2 events)</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <div class="field-label">🧠 Segregated 1st-Person Memories (${npc.memories.length} · Buffer: ${npc.unconsolidated_event_ids.length}/2 events)</div>
+                <button class="btn-add-npc-mem" data-npc-id="${npc.id}" style="padding:2px 8px;font-size:11px;">+ Add Memory</button>
+              </div>
               ${
                 npc.memories.length
                   ? npc.memories
-                      .map(
-                        (m) => `
-                      <div style="background:#060809;padding:8px;border-radius:6px;border:1px solid var(--border-subtle);margin-top:4px;">
-                        <div style="font-size:11px;color:var(--accent-hover);">[${m.datetime}] · Source Events: #${(m.source_event_ids || []).join(", #")} · Tags: ${m.tags.join(", ")}</div>
-                        <div style="font-size:12px;color:var(--text-primary);margin-top:2px;">"${m.content}"</div>
-                      </div>`
-                      )
+                      .map((m) => {
+                        const mKey = `${npc.id}::${m.id}`;
+                        const isEditingMem = editingMemoryKey === mKey;
+                        if (isEditingMem) {
+                          return `
+                          <div style="background:#0a0f12;padding:10px;border-radius:6px;border:1px solid var(--accent);margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                            <div style="display:flex;gap:6px;">
+                              <input class="edit-mem-datetime" value="${m.datetime}" placeholder="01-08-1991 night" style="flex:1;font-size:11.5px;padding:4px 8px;" />
+                              <input class="edit-mem-tags" value="${(m.tags || []).join(", ")}" placeholder="tag1, tag2" style="flex:1;font-size:11.5px;padding:4px 8px;" />
+                            </div>
+                            <textarea class="edit-mem-content" rows="3" style="width:100%;font-size:12px;">${m.content}</textarea>
+                            <div style="display:flex;gap:6px;justify-content:flex-end;">
+                              <button class="btn-save-mem-edit btn-emerald" data-npc-id="${npc.id}" data-mem-id="${m.id}" style="padding:3px 10px;font-size:11px;">💾 Save Memory</button>
+                              <button class="btn-cancel-mem-edit" style="padding:3px 8px;font-size:11px;">Cancel</button>
+                            </div>
+                          </div>`;
+                        }
+                        return `
+                        <div style="background:#060809;padding:8px;border-radius:6px;border:1px solid var(--border-subtle);margin-top:4px;">
+                          <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <div style="font-size:11px;color:var(--accent-hover);">[${m.datetime}] · Source Events: #${(m.source_event_ids || []).join(", #")} · Tags: ${m.tags.join(", ")}</div>
+                            <div style="display:flex;gap:4px;">
+                              <button class="btn-edit-npc-mem" data-npc-id="${npc.id}" data-mem-id="${m.id}" style="padding:2px 6px;font-size:10.5px;">✏️ Edit</button>
+                              <button class="btn-del-npc-mem" data-npc-id="${npc.id}" data-mem-id="${m.id}" style="padding:2px 6px;font-size:10.5px;color:#f87171;">🗑️</button>
+                            </div>
+                          </div>
+                          <div style="font-size:12px;color:var(--text-primary);margin-top:3px;">"${m.content}"</div>
+                        </div>`;
+                      })
                       .join("")
                   : `<div class="small-muted">No consolidated memories yet (generated every 2 witnessed events).</div>`
               }
@@ -808,6 +868,65 @@ function renderInspectorDrawer() {
         }
       });
     });
+
+    // NPC Memory Edit / Save / Delete / Add handlers
+    body.querySelectorAll(".btn-edit-npc-mem").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingMemoryKey = `${btn.getAttribute("data-npc-id")}::${btn.getAttribute("data-mem-id")}`;
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-cancel-mem-edit").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingMemoryKey = null;
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-save-mem-edit").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const npcId = btn.getAttribute("data-npc-id");
+        const memoryId = Number(btn.getAttribute("data-mem-id"));
+        const card = btn.closest("[data-npc-card]");
+        const datetime = card.querySelector(".edit-mem-datetime").value.trim();
+        const tags_text = card.querySelector(".edit-mem-tags").value.trim();
+        const content = card.querySelector(".edit-mem-content").value.trim();
+        editingMemoryKey = null;
+        appState = await api("/api/npc/memory/update", "POST", {
+          npcId,
+          memoryId,
+          datetime,
+          tags_text,
+          content,
+        });
+        setStatus(`💾 Updated memory #${memoryId}`);
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-del-npc-mem").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const npcId = btn.getAttribute("data-npc-id");
+        const memoryId = Number(btn.getAttribute("data-mem-id"));
+        appState = await api("/api/npc/memory/delete", "POST", { npcId, memoryId });
+        setStatus(`🗑️ Deleted memory #${memoryId}`);
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-add-npc-mem").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const npcId = btn.getAttribute("data-npc-id");
+        appState = await api("/api/npc/memory/add", "POST", {
+          npcId,
+          content: "New 1st-person memory — click Edit to customize.",
+          tags_text: "custom",
+        });
+        setStatus("🧠 Added new memory to NPC");
+        renderInspectorDrawer();
+      });
+    });
     return;
   }
 
@@ -841,43 +960,206 @@ function renderInspectorDrawer() {
   if (activeDrawerTab === "events") {
     const onscreenCount = events.filter((e) => e.scope === "onscreen").length;
     const offscreenCount = events.filter((e) => e.scope === "offscreen").length;
+
+    const q = eventSearchQuery.trim().toLowerCase();
+    const filteredEvents = [...events]
+      .reverse()
+      .filter((ev) => {
+        if (eventScopeFilter !== "all" && ev.scope !== eventScopeFilter) return false;
+        if (!q) return true;
+        return (
+          String(ev.id).includes(q) ||
+          (ev.content || "").toLowerCase().includes(q) ||
+          (ev.location || "").toLowerCase().includes(q) ||
+          (ev.ingame_date || "").toLowerCase().includes(q) ||
+          (ev.present_npcs || []).some((id) => id.toLowerCase().includes(q))
+        );
+      });
+
+    const displayedEvents =
+      eventRecentLimit === 0 ? filteredEvents : filteredEvents.slice(0, eventRecentLimit);
+
     body.innerHTML = `
-      <div class="small-muted">
-        🟢 <strong>On-Screen Turn Summaries (${onscreenCount})</strong> · 🟣 <strong>Off-Screen Sequential Causal Events (${offscreenCount})</strong>. Every 2 events per NPC consolidate into a 1st-person memory.
+      <div class="panel-card" style="padding:12px;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+          <span class="small-muted">
+            🟢 <strong>On-Screen (${onscreenCount})</strong> · 🟣 <strong>Off-Screen (${offscreenCount})</strong> · Showing <strong>${displayedEvents.length}/${filteredEvents.length}</strong>
+          </span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select id="selEventScopeFilter" style="padding:4px 8px;font-size:11.5px;">
+              <option value="all" ${eventScopeFilter === "all" ? "selected" : ""}>All Scopes</option>
+              <option value="onscreen" ${eventScopeFilter === "onscreen" ? "selected" : ""}>🟢 On-Screen Only</option>
+              <option value="offscreen" ${eventScopeFilter === "offscreen" ? "selected" : ""}>🟣 Off-Screen Only</option>
+            </select>
+            <select id="selEventRecentLimit" style="padding:4px 8px;font-size:11.5px;">
+              <option value="10" ${eventRecentLimit === 10 ? "selected" : ""}>Recent 10</option>
+              <option value="25" ${eventRecentLimit === 25 ? "selected" : ""}>Recent 25</option>
+              <option value="50" ${eventRecentLimit === 50 ? "selected" : ""}>Recent 50</option>
+              <option value="0" ${eventRecentLimit === 0 ? "selected" : ""}>Show All (${events.length})</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <input id="inputEventSearch" type="text" value="${eventSearchQuery}" placeholder="🔍 Search events by keyword, NPC, location, date, or #ID..." style="flex:1;padding:6px 10px;font-size:12px;" />
+          ${
+            eventSearchQuery
+              ? `<button id="btnClearEventSearch" style="padding:4px 8px;font-size:11.5px;">✕ Clear</button>`
+              : ""
+          }
+        </div>
       </div>
+
       ${
-        events.length
-          ? [...events]
-              .reverse()
-              .map(
-                (ev) => `
-              <div class="panel-card" style="border-left:3px solid ${ev.scope === "onscreen" ? "#10b981" : "#a855f7"};">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span class="pill-tag ${ev.scope === "onscreen" ? "emerald" : ""}">
-                    #${ev.id} · ${ev.scope === "onscreen" ? "🟢 ON-SCREEN TURN SUMMARY" : "🟣 OFF-SCREEN CAUSAL EVENT"} (Turn #${ev.turn_id})
-                  </span>
-                  <span class="small-muted">${ev.ingame_date}</span>
-                </div>
-                <div style="font-size:13px;line-height:1.55;color:var(--text-primary);">${ev.content}</div>
-                <div class="small-muted">📍 <strong>${ev.location || v.micro_location}</strong> · Witnessed by: <strong>${ev.present_npcs.join(", ") || "Protagonist only"}</strong> ${
-                  ev.previous_event_id ? `· 🔗 <strong>Builds on Event #${ev.previous_event_id}</strong>` : ""
-                }</div>
-              </div>`
-              )
+        displayedEvents.length
+          ? displayedEvents
+              .map((ev) => {
+                const isEditingEv = editingEventId === ev.id;
+                if (isEditingEv) {
+                  return `
+                  <div class="panel-card" data-ev-card="${ev.id}" style="border:1px solid var(--accent);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <strong>✏️ Editing Event #${ev.id} (Turn #${ev.turn_id})</strong>
+                      <select class="edit-ev-scope" style="padding:4px 8px;font-size:11.5px;">
+                        <option value="onscreen" ${ev.scope === "onscreen" ? "selected" : ""}>🟢 On-Screen</option>
+                        <option value="offscreen" ${ev.scope === "offscreen" ? "selected" : ""}>🟣 Off-Screen</option>
+                      </select>
+                    </div>
+                    <div class="form-grid-2">
+                      <div>
+                        <label class="field-label">In-Game Date &amp; Time</label>
+                        <input class="edit-ev-date" value="${ev.ingame_date}" style="width:100%;font-size:12px;" />
+                      </div>
+                      <div>
+                        <label class="field-label">Location</label>
+                        <input class="edit-ev-loc" value="${ev.location || ""}" style="width:100%;font-size:12px;" />
+                      </div>
+                    </div>
+                    <div>
+                      <label class="field-label">Witness NPC IDs (comma-separated)</label>
+                      <input class="edit-ev-npcs" value="${(ev.present_npcs || []).join(", ")}" style="width:100%;font-size:12px;" />
+                    </div>
+                    <div>
+                      <label class="field-label">Event Summary Content</label>
+                      <textarea class="edit-ev-content" rows="3" style="width:100%;font-size:12.5px;">${ev.content}</textarea>
+                    </div>
+                    <div style="display:flex;gap:6px;justify-content:flex-end;">
+                      <button class="btn-save-ev-edit btn-emerald" data-ev-id="${ev.id}" style="padding:4px 12px;font-size:11.5px;">💾 Save Event</button>
+                      <button class="btn-cancel-ev-edit" style="padding:4px 10px;font-size:11.5px;">Cancel</button>
+                    </div>
+                  </div>`;
+                }
+                return `
+                <div class="panel-card" style="border-left:3px solid ${ev.scope === "onscreen" ? "#10b981" : "#a855f7"};">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span class="pill-tag ${ev.scope === "onscreen" ? "emerald" : ""}">
+                      #${ev.id} · ${ev.scope === "onscreen" ? "🟢 ON-SCREEN TURN SUMMARY" : "🟣 OFF-SCREEN CAUSAL EVENT"} (Turn #${ev.turn_id})
+                    </span>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                      <span class="small-muted">${ev.ingame_date}</span>
+                      <button class="btn-edit-ev" data-ev-id="${ev.id}" style="padding:2px 7px;font-size:11px;">✏️ Edit</button>
+                      <button class="btn-del-ev" data-ev-id="${ev.id}" style="padding:2px 7px;font-size:11px;color:#f87171;">🗑️</button>
+                    </div>
+                  </div>
+                  <div style="font-size:13px;line-height:1.55;color:var(--text-primary);">${ev.content}</div>
+                  <div class="small-muted">📍 <strong>${ev.location || v.micro_location}</strong> · Witnessed by: <strong>${ev.present_npcs.join(", ") || "Protagonist only"}</strong> ${
+                    ev.previous_event_id ? `· 🔗 <strong>Builds on Event #${ev.previous_event_id}</strong>` : ""
+                  }</div>
+                </div>`;
+              })
               .join("")
-          : `<div class="panel-card"><div class="small-muted">No events logged yet.</div></div>`
+          : `<div class="panel-card"><div class="small-muted">No matching events found.</div></div>`
       }
     `;
+
+    const searchInput = document.getElementById("inputEventSearch");
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        eventSearchQuery = e.target.value;
+        renderInspectorDrawer();
+        const el = document.getElementById("inputEventSearch");
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    }
+
+    const btnClearSearch = document.getElementById("btnClearEventSearch");
+    if (btnClearSearch) {
+      btnClearSearch.addEventListener("click", () => {
+        eventSearchQuery = "";
+        renderInspectorDrawer();
+      });
+    }
+
+    document.getElementById("selEventScopeFilter").addEventListener("change", (e) => {
+      eventScopeFilter = e.target.value;
+      renderInspectorDrawer();
+    });
+
+    document.getElementById("selEventRecentLimit").addEventListener("change", (e) => {
+      eventRecentLimit = Number(e.target.value);
+      renderInspectorDrawer();
+    });
+
+    body.querySelectorAll(".btn-edit-ev").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingEventId = Number(btn.getAttribute("data-ev-id"));
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-cancel-ev-edit").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingEventId = null;
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-save-ev-edit").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = Number(btn.getAttribute("data-ev-id"));
+        const card = btn.closest("[data-ev-card]");
+        const scope = card.querySelector(".edit-ev-scope").value;
+        const ingame_date = card.querySelector(".edit-ev-date").value.trim();
+        const location = card.querySelector(".edit-ev-loc").value.trim();
+        const present_npcs_text = card.querySelector(".edit-ev-npcs").value.trim();
+        const content = card.querySelector(".edit-ev-content").value.trim();
+        editingEventId = null;
+        appState = await api("/api/event/update", "POST", {
+          id,
+          scope,
+          ingame_date,
+          location,
+          present_npcs_text,
+          content,
+        });
+        setStatus(`💾 Updated Event #${id}`);
+        renderInspectorDrawer();
+      });
+    });
+
+    body.querySelectorAll(".btn-del-ev").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = Number(btn.getAttribute("data-ev-id"));
+        appState = await api("/api/event/delete", "POST", { id });
+        setStatus(`🗑️ Deleted Event #${id}`);
+        renderInspectorDrawer();
+      });
+    });
     return;
   }
 
   if (activeDrawerTab === "backlog") {
     body.innerHTML = `
-      <div class="small-muted">Visual Novel Message History — Play any message aloud or rollback to any turn snapshot.</div>
+      <div class="small-muted">Visual Novel Message History — Play any message aloud, branch a new playthrough from any turn, or rollback.</div>
       <div class="panel-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <span class="pill-tag emerald">Opening Scene (Turn #0)</span>
-          <button class="btn-drawer-play-msg btn-emerald" data-turn-idx="-1" style="padding:3px 9px;font-size:11px;">▶️ Play Message</button>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-drawer-play-msg btn-emerald" data-turn-idx="-1" style="padding:3px 9px;font-size:11px;">▶️ Play</button>
+            <button class="btn-drawer-branch" data-target-turn="0" style="padding:3px 8px;font-size:11px;">🌿 Branch @ #0</button>
+          </div>
         </div>
         <div class="small-muted" style="white-space:pre-wrap;color:var(--text-primary);">${world.first_message}</div>
       </div>
@@ -889,6 +1171,7 @@ function renderInspectorDrawer() {
             <span class="pill-tag emerald">Turn #${t.turn_id}</span>
             <div style="display:flex;gap:6px;">
               <button class="btn-drawer-play-msg btn-emerald" data-turn-idx="${idx}" style="padding:3px 9px;font-size:11px;">▶️ Play</button>
+              <button class="btn-drawer-branch" data-target-turn="${t.turn_id}" style="padding:3px 8px;font-size:11px;">🌿 Branch Here</button>
               <button class="btn-drawer-rollback" data-target-turn="${t.turn_id - 1}" style="padding:3px 8px;font-size:11px;">↩️ Rollback Before #${t.turn_id}</button>
             </div>
           </div>
@@ -910,6 +1193,19 @@ function renderInspectorDrawer() {
         const text = idx === -1 ? world.first_message : chatHistory[idx]?.assistant_prose;
         const leadNpc = npcs.find((n) => n.location_state.is_present);
         speakTextWithVoiceConfig(text, leadNpc?.voice_config, leadNpc?.name || "Narrator");
+      });
+    });
+
+    body.querySelectorAll(".btn-drawer-branch").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const targetTurnId = Number(btn.getAttribute("data-target-turn"));
+        vnViewingTurnIndex = null;
+        appState = await api("/api/roleplay/branch", "POST", {
+          worldId: appState.activeWorldId,
+          targetTurnId,
+        });
+        setStatus(`🌿 Branched roleplay at Turn #${targetTurnId} → "${appState.world.name}"`);
+        renderAll();
       });
     });
 
@@ -1063,9 +1359,15 @@ function renderWorldCardsManagerView(vp) {
                       </div>
                     </div>
                     <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">
-                      <button class="btn-emerald btn-wc-play" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">
-                        ${w.hasStarted ? "▶ Resume Roleplay" : "▶ Start Roleplay"}
+                      <button class="btn-emerald btn-wc-play" data-world-id="${w.id}" style="flex:1;min-width:120px;justify-content:center;">
+                        ${w.hasStarted ? "▶ Resume" : "▶ Start"}
                       </button>
+                      <button class="btn-wc-start-new" data-world-id="${w.id}" style="flex:0 0 auto;" title="Start a fresh playthrough from Turn #0">➕ New Run</button>
+                      ${
+                        w.hasStarted
+                          ? `<button class="btn-wc-branch" data-world-id="${w.id}" style="flex:0 0 auto;" title="Fork / Branch this roleplay">🌿 Branch</button>`
+                          : ""
+                      }
                       <button class="btn-wc-edit" data-world-id="${w.id}" style="flex:0 0 auto;">✏️ Edit Card</button>
                       <button class="btn-wc-delete" data-world-id="${w.id}" style="flex:0 0 auto;color:#f87171;">🗑️ Delete</button>
                     </div>
@@ -1097,6 +1399,26 @@ function renderWorldCardsManagerView(vp) {
         const worldId = btn.getAttribute("data-world-id");
         vnViewingTurnIndex = null;
         appState = await api("/api/world/switch", "POST", { worldId, startCampaign: true });
+        switchView("vn");
+      });
+    });
+
+    vp.querySelectorAll(".btn-wc-start-new").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const worldId = btn.getAttribute("data-world-id");
+        vnViewingTurnIndex = null;
+        appState = await api("/api/roleplay/start-new", "POST", { worldId });
+        setStatus(`➕ Started new roleplay "${appState.world.name}"`);
+        switchView("vn");
+      });
+    });
+
+    vp.querySelectorAll(".btn-wc-branch").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const worldId = btn.getAttribute("data-world-id");
+        vnViewingTurnIndex = null;
+        appState = await api("/api/roleplay/branch", "POST", { worldId });
+        setStatus(`🌿 Branched roleplay into "${appState.world.name}"`);
         switchView("vn");
       });
     });

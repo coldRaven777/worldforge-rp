@@ -73,25 +73,26 @@
        PERSISTENT TOP NAVBAR (Across Dashboard, VN Stage & All Managers)
        ========================================================================= */
     .top-navbar {
-      min-height: 52px;
+      min-height: 50px;
       background: rgba(10, 11, 13, 0.92);
       backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 6px 20px;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 16px;
       z-index: 60;
       flex-shrink: 0;
-      overflow-x: auto;
+      overflow-x: hidden;
     }
 
     .nav-left, .nav-center, .nav-right {
       display: flex;
       align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
+      gap: 4px;
+      flex-wrap: wrap;
     }
 
     .brand-mark {
