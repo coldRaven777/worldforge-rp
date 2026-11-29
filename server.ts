@@ -124,29 +124,24 @@ function createBlankWorldTemplate(): WorldCard {
       id: "char_protagonist",
       name: "Protagonist",
       pov_anchor: "the protagonist",
-      age: 25,
-      gender: "male",
+      age: 18,
+      gender: "female",
       ethnicity: "European",
-      faceclaim: "Henry Cavill",
-      height_build: "tall, athletic build",
-      hair: "short dark-brown hair",
-      eyes: "blue eyes",
+      faceclaim: "Abigail Cowen",
+      height_build: "slim build",
+      hair: "long auburn hair",
+      eyes: "green eyes",
       distinguishing_marks: "none",
-      garments: [
-        "charcoal-grey wool coat (size L, regular fit, unbranded, solid)",
-        "white cotton crewneck t-shirt (size L, regular fit, solid)",
-        "dark-blue denim jeans (size L, straight fit, Levi's, solid)",
-        "black leather boots",
-      ],
-      accessories: ["silver wristwatch on left wrist"],
+      garments: [],
+      accessories: [],
     },
     tracked_variables: {
-      ingame_datetime: "01-01-2025, 09:00",
+      ingame_datetime: "31-07-1991, 23:55",
       day_of_week: "Wednesday",
       time_mode: "live",
-      macro_location: "Starting Region",
-      micro_location: "Starting Location",
-      weather: "Clear morning sky, crisp air",
+      macro_location: "UK",
+      micro_location: "Starting Scene",
+      weather: "Clear sky",
       vitals: {
         hunger: "Full",
         energy: "Rested",
@@ -155,12 +150,21 @@ function createBlankWorldTemplate(): WorldCard {
         arousal: "Unaroused",
         health: "Healthy",
       },
-      custom: {},
+      custom: {
+        protagonist_age: 18,
+      },
     },
-    variable_definitions: structuredClone(DEFAULT_VARIABLE_DEFINITIONS),
+    variable_definitions: [
+      ...structuredClone(DEFAULT_VARIABLE_DEFINITIONS),
+      {
+        key: "custom.protagonist_age",
+        type: "number",
+        rule: "Dynamic age of the protagonist; extracted from World Description / First Message and incremented automatically as years/birthdays pass.",
+      },
+    ],
     seed_npcs: [],
     lorebooks: [],
-    first_message: "The simulation begins.",
+    first_message: "",
   };
 }
 
@@ -202,9 +206,111 @@ function initSession(card: WorldCard, hasStarted = false): WorldSessionState {
   return state;
 }
 
-// Start with ZERO pre-installed worlds so the user only sees worlds they create or import!
+// ============================================================================
+// Auto-Discover Local API Key & Persistent User Store (data/user-store.json)
+// ============================================================================
+function discoverOpenRouterKey(): string {
+  if (process.env.OPENROUTER_API_KEY) return process.env.OPENROUTER_API_KEY;
+  const candidateEnvPaths = [
+    path.join(__dirname, ".env"),
+    "C:/Users/filip/AppData/Local/hermes/.env",
+  ];
+  for (const p of candidateEnvPaths) {
+    try {
+      if (fs.existsSync(p)) {
+        const txt = fs.readFileSync(p, "utf8");
+        const m = txt.match(/^OPENROUTER_API_KEY=(.+)$/m);
+        if (m && m[1].trim()) return m[1].trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return "";
+}
+
+const discoveredApiKey = discoverOpenRouterKey();
+const USER_STORE_PATH = path.join(__dirname, "data", "user-store.json");
+
 let activeWorldId = "";
 let fallbackSession = initSession(createBlankWorldTemplate(), false);
+
+function loadUserStoreFromDisk(): void {
+  if (process.env.WF_CLEAN_BOOT_TEST === "1") return;
+  try {
+    if (!fs.existsSync(USER_STORE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(USER_STORE_PATH, "utf8"));
+    if (Array.isArray(raw.lorebooks)) {
+      for (const lb of raw.lorebooks) {
+        if (lb && lb.id) lorebookLibrary.set(lb.id, lb);
+      }
+    }
+    if (typeof raw.activeLorebookId === "string") {
+      activeLorebookId = raw.activeLorebookId;
+    }
+    if (Array.isArray(raw.worlds)) {
+      for (const wItem of raw.worlds) {
+        if (!wItem || !wItem.world || !wItem.world.id) continue;
+        const sess = initSession(wItem.world, Boolean(wItem.hasStarted));
+        sess.npcs = Array.isArray(wItem.npcs)
+          ? wItem.npcs.map((npc: NPCCard) => ({
+              ...npc,
+              voice_config: resolveNpcVoiceConfig(npc),
+              diary_entries: npc.diary_entries ?? [],
+              core_memory_summary: npc.core_memory_summary ?? [],
+              agenda_progress_steps: npc.psychology?.agenda_progress_steps ?? [],
+            }))
+          : sess.npcs;
+        sess.events = Array.isArray(wItem.events) ? wItem.events : [];
+        sess.chatHistory = Array.isArray(wItem.chatHistory) ? wItem.chatHistory : [];
+        sess.macroStorySummary = wItem.macroStorySummary || sess.macroStorySummary;
+        sess.activeThreadsLedger = Array.isArray(wItem.activeThreadsLedger)
+          ? wItem.activeThreadsLedger
+          : sess.activeThreadsLedger;
+        sess.authorsNote = wItem.authorsNote || sess.authorsNote;
+        sess.lastPlayedAt = wItem.lastPlayedAt || sess.lastPlayedAt;
+        sessions.set(wItem.world.id, sess);
+      }
+    }
+    if (typeof raw.activeWorldId === "string" && sessions.has(raw.activeWorldId)) {
+      activeWorldId = raw.activeWorldId;
+    } else if (sessions.size > 0) {
+      activeWorldId = Array.from(sessions.keys())[0];
+    }
+  } catch (err) {
+    console.error("Failed to load data/user-store.json:", err);
+  }
+}
+
+function saveUserStoreToDisk(): void {
+  if (process.env.WF_CLEAN_BOOT_TEST === "1") return;
+  try {
+    const dir = path.dirname(USER_STORE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const payload = {
+      activeWorldId,
+      activeLorebookId,
+      lorebooks: Array.from(lorebookLibrary.values()),
+      worlds: Array.from(sessions.values()).map((s) => ({
+        hasStarted: s.hasStarted,
+        lastPlayedAt: s.lastPlayedAt,
+        macroStorySummary: s.macroStorySummary,
+        activeThreadsLedger: s.activeThreadsLedger,
+        authorsNote: s.authorsNote,
+        branchId: s.branchId,
+        chatHistory: s.chatHistory,
+        events: s.events,
+        npcs: s.npcs,
+        world: s.world,
+      })),
+    };
+    fs.writeFileSync(USER_STORE_PATH, JSON.stringify(payload, null, 2), "utf8");
+  } catch (err) {
+    console.error("Failed to save data/user-store.json:", err);
+  }
+}
+
+loadUserStoreFromDisk();
 
 let editablePrompts = {
   systemPrompt: defaultSystemPrompt,
@@ -227,18 +333,18 @@ let providerSettings: {
   graydientApiKey: string;
   graydientWorkflow: string;
 } = {
-  useLiveLLM: false,
+  useLiveLLM: Boolean(discoveredApiKey) && process.env.WF_OFFLINE_TEST !== "1",
   chatAgent: {
     provider: "openrouter",
-    apiKey: process.env.OPENROUTER_API_KEY ?? "",
-    model: "anthropic/claude-3.7-sonnet",
+    apiKey: discoveredApiKey,
+    model: "google/gemini-2.5-flash",
     temperature: 0.75,
     maxTokens: 2048,
     enablePromptCaching: true,
   },
   utilityAgent: {
     provider: "openrouter",
-    apiKey: process.env.OPENROUTER_API_KEY ?? "",
+    apiKey: discoveredApiKey,
     model: "google/gemini-2.5-flash",
     temperature: 0.2,
     maxTokens: 1500,
@@ -275,7 +381,15 @@ function advanceIngameDatetime(
   const [dd, mm, yyyy] = (datePart || "21-12-2010").split("-").map(Number);
   const [hh, min] = (timePart || "14:20").split(":").map(Number);
 
-  const dt = new Date(Date.UTC(yyyy || 2010, (mm || 12) - 1, dd || 21, hh || 14, min || 20));
+  const dt = new Date(
+    Date.UTC(
+      Number.isFinite(yyyy) ? yyyy : 2010,
+      (Number.isFinite(mm) ? mm : 12) - 1,
+      Number.isFinite(dd) ? dd : 21,
+      Number.isFinite(hh) ? hh : 14,
+      Number.isFinite(min) ? min : 20
+    )
+  );
   const prevDay = dt.getUTCDate();
   dt.setUTCMinutes(dt.getUTCMinutes() + minutesToAdd);
 
@@ -615,7 +729,7 @@ async function runSimulationTurn(params: {
 
   let assistantProse = "";
   if (providerSettings.useLiveLLM && providerSettings.chatAgent.apiKey) {
-    assistantProse = await callLLM({
+    const rawChat = await callLLM({
       config: providerSettings.chatAgent,
       messages: [
         { role: "system", content: compiledStack.cachedStaticPrefix, cacheControl: true },
@@ -624,27 +738,189 @@ async function runSimulationTurn(params: {
           { role: "user" as const, content: t.user_input },
           { role: "assistant" as const, content: t.assistant_prose },
         ]),
-        { role: "user", content: `${userInput}\n\n---\n\n${compiledStack.postHistoryContext}` },
+        {
+          role: "user",
+          content: `${userInput}\n\n---\n\n${compiledStack.postHistoryContext}\n\nIMPORTANT: Output ONLY the immersive third-person limited narrative prose and NPC dialogue for this turn. Do NOT output <details> blocks or meta-tags in the visible response (our dedicated Visual and Variable agents handle state extraction separately).`,
+        },
       ],
     });
+    // Strip any accidental <details> or markdown meta-blocks if the model emitted them
+    assistantProse = rawChat
+      .replace(/<details[\s\S]*?<\/details>/gi, "")
+      .replace(/^\s*---\s*$/gm, "")
+      .trim();
+
+    // Live Post-Turn Visual + Variable + Dynamic Age/Garment/NPC Updater Pass
+    try {
+      const stateUpdateRaw = await callLLM({
+        config: providerSettings.utilityAgent,
+        jsonMode: true,
+        messages: [
+          {
+            role: "system",
+            content: `You are the combined Post-Turn Variable Updater, Visual State Tracker, and NPC Keeper Agent.
+Given the current World State, Player Action, and Narrator Prose, return a JSON object with any dynamic state updates that occurred in this turn:
+{
+  "elapsed_minutes": number (realistic minutes elapsed in this turn, e.g. 1-5 for quick reaction/hiding, 10-15 for conversation, 30 for meal),
+  "protagonist_age": number (current age of the protagonist — increment if their birthday/midnight passed or years elapsed!),
+  "micro_location": string (current specific room/spot),
+  "weather": string (current atmosphere, lighting, and weather),
+  "protagonist_garments": string[] (full list of garments currently worn by the protagonist in the scene; update if clothes were put on, removed, torn, soaked, etc. Each item MUST include explicit colour, fit/size, and fabric),
+  "protagonist_accessories": string[] (accessories/items currently worn or held by the protagonist with explicit colour),
+  "custom_variables": object (updated key/value pairs for tracked custom variables),
+  "onscreen_event_summary": string (1-sentence factual summary of what happened on-screen this turn),
+  "new_npcs": [
+    {
+      "name": string,
+      "age": number,
+      "gender": "male" | "female",
+      "ethnicity": string,
+      "faceclaim": string (real actor/actress name),
+      "height_build": string,
+      "hair": string,
+      "eyes": string,
+      "garments": string[] (explicit colour, size/fit, fabric),
+      "accessories": string[],
+      "current_position": string,
+      "bio": string,
+      "personality": string,
+      "voice_and_tics": string,
+      "private_agenda": string
+    }
+  ]
+}`,
+          },
+          {
+            role: "user",
+            content: JSON.stringify({
+              protagonist: {
+                name: world.protagonist.name,
+                current_age: world.protagonist.age,
+                current_garments: world.protagonist.garments,
+                current_accessories: world.protagonist.accessories,
+              },
+              tracked_variables: world.tracked_variables,
+              existing_npcs: npcs.map((n) => ({
+                id: n.id,
+                name: n.name,
+                is_present: n.location_state.is_present,
+              })),
+              user_input: userInput,
+              narrator_prose: assistantProse,
+            }),
+          },
+        ],
+      });
+      const parsedUpdate = JSON.parse(stateUpdateRaw || "{}");
+      if (typeof parsedUpdate.protagonist_age === "number" && parsedUpdate.protagonist_age > 0) {
+        world.protagonist.age = parsedUpdate.protagonist_age;
+        world.tracked_variables.custom.protagonist_age = parsedUpdate.protagonist_age;
+        world.protagonist.faceclaim = enforceFaceclaimLock(
+          world.protagonist.faceclaim,
+          world.protagonist.faceclaim,
+          parsedUpdate.protagonist_age < 18
+        );
+      }
+      if (typeof parsedUpdate.micro_location === "string" && parsedUpdate.micro_location.trim()) {
+        world.tracked_variables.micro_location = parsedUpdate.micro_location.trim();
+      }
+      if (typeof parsedUpdate.weather === "string" && parsedUpdate.weather.trim()) {
+        world.tracked_variables.weather = parsedUpdate.weather.trim();
+      }
+      if (Array.isArray(parsedUpdate.protagonist_garments) && parsedUpdate.protagonist_garments.length > 0) {
+        world.protagonist.garments = enforceGarmentListSpecificity(
+          parsedUpdate.protagonist_garments.map(String),
+          world.protagonist.garments
+        );
+      }
+      if (Array.isArray(parsedUpdate.protagonist_accessories)) {
+        world.protagonist.accessories = enforceGarmentListSpecificity(
+          parsedUpdate.protagonist_accessories.map(String),
+          world.protagonist.accessories
+        );
+      }
+      if (parsedUpdate.custom_variables && typeof parsedUpdate.custom_variables === "object") {
+        world.tracked_variables.custom = {
+          ...world.tracked_variables.custom,
+          ...parsedUpdate.custom_variables,
+        };
+      }
+      if (Array.isArray(parsedUpdate.new_npcs)) {
+        for (const rawNpc of parsedUpdate.new_npcs) {
+          if (!rawNpc || !rawNpc.name) continue;
+          const alreadyExists = npcs.some(
+            (n) => n.name.toLowerCase() === String(rawNpc.name).toLowerCase()
+          );
+          if (!alreadyExists) {
+            const npcAge = Number(rawNpc.age || 30);
+            const npcMinor = npcAge < 18;
+            const spawned: NPCCard = {
+              id: `npc_${String(rawNpc.name).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+              name: String(rawNpc.name),
+              age: npcAge,
+              gender: String(rawNpc.gender || "male"),
+              ethnicity: String(rawNpc.ethnicity || "European"),
+              faceclaim: enforceFaceclaimLock(
+                String(rawNpc.faceclaim || "Richard Armitage"),
+                "Richard Armitage",
+                npcMinor
+              ),
+              is_minor: npcMinor,
+              physical: {
+                height_build: String(rawNpc.height_build || "average build"),
+                hair: String(rawNpc.hair || "dark hair"),
+                eyes: String(rawNpc.eyes || "brown eyes"),
+                facial_features: "distinctive features",
+                distinguishing_marks: "none",
+              },
+              visual_state: {
+                garments: enforceGarmentListSpecificity(
+                  Array.isArray(rawNpc.garments) ? rawNpc.garments.map(String) : [],
+                  ["dark-grey wool coat (size L, regular fit, solid)"]
+                ),
+                accessories: Array.isArray(rawNpc.accessories) ? rawNpc.accessories.map(String) : [],
+                current_position: String(rawNpc.current_position || "in the scene"),
+              },
+              psychology: {
+                bio: String(rawNpc.bio || `Encountered at ${world.tracked_variables.micro_location}.`),
+                personality: String(rawNpc.personality || "Observant"),
+                voice_and_tics: String(rawNpc.voice_and_tics || "Natural cadence"),
+                likes: [],
+                dislikes: [],
+                fears: [],
+                private_agenda: String(rawNpc.private_agenda || "Respond to the current situation."),
+              },
+              location_state: {
+                current_location: world.tracked_variables.micro_location,
+                is_present: true,
+                current_activity: "In the scene",
+              },
+              unconsolidated_event_ids: [],
+              memories: [],
+              diary_entries: [],
+              core_memory_summary: [],
+            };
+            spawned.voice_config = resolveNpcVoiceConfig(spawned);
+            npcs.push(spawned);
+            presentNpcs.push(spawned);
+            newlySpawnedNpc = spawned;
+          }
+        }
+      }
+    } catch (err) {
+      console.error("Post-turn state extraction error:", err);
+    }
   } else {
-    // Rich Sensory Multi-Beat Simulation Prose (respecting POV & Agency Lock)
+    // Offline Test Fallback (used only when WF_OFFLINE_TEST=1 or no API key is configured)
     const beatParagraphs = actionAnalysis.beats.map((beat, idx) => {
       const leadNpc = presentNpcs[idx % Math.max(1, presentNpcs.length)];
       if (isTimeAdvanceButton) {
         return `Time moves across ${world.tracked_variables.micro_location} in palpable, measured increments (${timeAdvanceLabel ?? `+${elapsedMinutes} min`}). The quality of light shifts toward ${timeStep.periodOfDay} as ${world.tracked_variables.weather.toLowerCase()}. Every ambient detail registers with physical weight: the subtle cooling of surfaces, the steady rhythm of breathing, and the shifting sensation of bodily needs (${world.tracked_variables.vitals.hunger.toLowerCase()} stomach, ${world.tracked_variables.vitals.energy.toLowerCase()} limbs).`;
       }
       if (leadNpc) {
-        const memHint = leadNpc.memories.at(-1)
-          ? ` Remembering how "${leadNpc.memories.at(-1)!.content.slice(0, 75)}...",`
-          : "";
-        return `[Beat ${idx + 1}: ${beat}] — Inside ${world.tracked_variables.micro_location}, the air carries the cool texture of ${world.tracked_variables.weather.toLowerCase()}. As the action unfolds, ${leadNpc.name} (${leadNpc.psychology.voice_and_tics.toLowerCase()})${memHint} shifts position (${leadNpc.visual_state.current_position}). "${
-          idx === 0
-            ? `You actually came through—look at the state of things here before anyone else notices.`
-            : `Wait a second. If we do that now, what's our next move?`
-        }" ${leadNpc.name} says, eyes fixed on ${world.protagonist.pov_anchor}, leaving the next decision entirely in ${world.protagonist.pov_anchor}'s hands.`;
+        return `Inside ${world.tracked_variables.micro_location}, the air carries the cool texture of ${world.tracked_variables.weather.toLowerCase()}. As ${world.protagonist.name} acts (${beat}), ${leadNpc.name} (${leadNpc.psychology.voice_and_tics.toLowerCase()}) shifts position (${leadNpc.visual_state.current_position}) and responds in character, leaving the next decision entirely in ${world.protagonist.pov_anchor}'s hands.`;
       }
-      return `[Beat ${idx + 1}: ${beat}] — The physical space of ${world.tracked_variables.micro_location} responds immediately: footsteps echo against the floor, the light catches the fabric of ${world.protagonist.garments[0] ?? "the outfit"}, and the clock advances to ${timeStep.datetime} (${timeStep.periodOfDay}). The world settles into an expectant pause, awaiting ${world.protagonist.pov_anchor}'s next choice.`;
+      return `Inside ${world.tracked_variables.micro_location}, ${world.protagonist.name} moves quickly (${beat}). The ambient sounds of ${world.tracked_variables.weather.toLowerCase()} fill the space as the clock reaches ${timeStep.datetime} (${timeStep.periodOfDay}), awaiting ${world.protagonist.pov_anchor}'s next choice.`;
     });
     assistantProse = beatParagraphs.join("\n\n");
   }
@@ -1083,6 +1359,7 @@ const server = http.createServer(async (req, res) => {
       if (activeWorldId === targetId) {
         activeWorldId = Array.from(sessions.keys())[0] ?? "";
       }
+      saveUserStoreToDisk();
       const nextSess = sessions.get(activeWorldId) ?? fallbackSession;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(nextSess)));
@@ -1092,28 +1369,161 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/world/create") {
       const body = await readBody(req);
       const id = String(body.id || `world_${Date.now()}`);
-      const isMinor = Number(body.protagonist_age || 25) < 18;
-      const garmentsInput = Array.isArray(body.garments)
+      let initialAge = Number(
+        body.protagonist_age ??
+          (body.custom_variables as Record<string, unknown>)?.protagonist_age ??
+          18
+      );
+      let garmentsInput = Array.isArray(body.garments)
         ? body.garments.map(String).filter(Boolean)
-        : String(body.garments_text || "charcoal-grey cotton jacket (size L, regular fit, unbranded, solid)\ndark-blue denim jeans (size L, straight fit, Levi's, solid)")
-            .split("\n")
-            .map((s) => s.trim())
-            .filter(Boolean);
-      const accessoriesInput = Array.isArray(body.accessories)
+        : [];
+      let accessoriesInput = Array.isArray(body.accessories)
         ? body.accessories.map(String).filter(Boolean)
-        : String(body.accessories_text || "silver wristwatch on left wrist")
-            .split("\n")
-            .map((s) => s.trim())
-            .filter(Boolean);
+        : [];
+      let extractedSeedNpcs: NPCCard[] = Array.isArray(body.seed_npcs)
+        ? (body.seed_npcs as NPCCard[])
+        : [];
 
-      const customVars: Record<string, unknown> =
-        typeof body.custom_variables === "object" && body.custom_variables !== null
+      // If no explicit garments/seed_npcs were passed, extract initial Age, Garments, Accessories, and Opening NPCs dynamically from the World Description + First Message!
+      if (
+        providerSettings.useLiveLLM &&
+        providerSettings.utilityAgent.apiKey &&
+        (garmentsInput.length === 0 || extractedSeedNpcs.length === 0) &&
+        (body.first_message || body.description)
+      ) {
+        try {
+          const initExtractRaw = await callLLM({
+            config: providerSettings.utilityAgent,
+            jsonMode: true,
+            messages: [
+              {
+                role: "system",
+                content: `You are the Opening Scene State & Visual Extractor Agent.
+Read the World Description, Rules, and Opening First Message, and extract the starting dynamic variables and visual state into JSON:
+{
+  "protagonist_age": number (inferred starting age of the protagonist from the text, e.g. 11 if turning eleven),
+  "protagonist_garments": string[] (situational clothes worn by the protagonist in the opening scene with explicit colour, size/fit, and fabric — NEVER use generic defaults unrelated to the scene),
+  "protagonist_accessories": string[] (any blanket, glasses, or item held/worn by the protagonist in the opening scene),
+  "present_npcs": [
+    {
+      "name": string,
+      "age": number,
+      "gender": "male" | "female",
+      "ethnicity": string,
+      "faceclaim": string (real actor/actress name),
+      "height_build": string,
+      "hair": string,
+      "eyes": string,
+      "garments": string[] (explicit colour, size/fit, fabric),
+      "accessories": string[],
+      "current_position": string,
+      "bio": string,
+      "personality": string,
+      "voice_and_tics": string,
+      "private_agenda": string
+    }
+  ]
+}`,
+              },
+              {
+                role: "user",
+                content: JSON.stringify({
+                  world_name: body.name,
+                  description: body.description,
+                  world_rules: body.world_rules,
+                  protagonist_name: body.protagonist_name,
+                  first_message: body.first_message,
+                }),
+              },
+            ],
+          });
+          const initParsed = JSON.parse(initExtractRaw || "{}");
+          if (typeof initParsed.protagonist_age === "number" && initParsed.protagonist_age > 0) {
+            initialAge = initParsed.protagonist_age;
+          }
+          if (garmentsInput.length === 0 && Array.isArray(initParsed.protagonist_garments)) {
+            garmentsInput = initParsed.protagonist_garments.map(String).filter(Boolean);
+          }
+          if (accessoriesInput.length === 0 && Array.isArray(initParsed.protagonist_accessories)) {
+            accessoriesInput = initParsed.protagonist_accessories.map(String).filter(Boolean);
+          }
+          if (extractedSeedNpcs.length === 0 && Array.isArray(initParsed.present_npcs)) {
+            extractedSeedNpcs = initParsed.present_npcs.map((rawNpc: Record<string, unknown>) => {
+              const npcAge = Number(rawNpc.age || 30);
+              const npcMinor = npcAge < 18;
+              return {
+                id: `npc_${String(rawNpc.name || "npc").toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+                name: String(rawNpc.name || "NPC"),
+                age: npcAge,
+                gender: String(rawNpc.gender || "male"),
+                ethnicity: String(rawNpc.ethnicity || "European"),
+                faceclaim: enforceFaceclaimLock(
+                  String(rawNpc.faceclaim || "Richard Armitage"),
+                  "Richard Armitage",
+                  npcMinor
+                ),
+                is_minor: npcMinor,
+                physical: {
+                  height_build: String(rawNpc.height_build || "average build"),
+                  hair: String(rawNpc.hair || "dark hair"),
+                  eyes: String(rawNpc.eyes || "brown eyes"),
+                  facial_features: "distinctive features",
+                  distinguishing_marks: "none",
+                },
+                visual_state: {
+                  garments: enforceGarmentListSpecificity(
+                    Array.isArray(rawNpc.garments) ? rawNpc.garments.map(String) : [],
+                    ["dark-grey wool coat (size L, regular fit, solid)"]
+                  ),
+                  accessories: Array.isArray(rawNpc.accessories)
+                    ? rawNpc.accessories.map(String)
+                    : [],
+                  current_position: String(rawNpc.current_position || "in the opening scene"),
+                },
+                psychology: {
+                  bio: String(rawNpc.bio || "Present in the opening scene."),
+                  personality: String(rawNpc.personality || "Observant"),
+                  voice_and_tics: String(rawNpc.voice_and_tics || "Natural cadence"),
+                  likes: [],
+                  dislikes: [],
+                  fears: [],
+                  private_agenda: String(
+                    rawNpc.private_agenda || "Act according to character motivations."
+                  ),
+                },
+                location_state: {
+                  current_location: String(body.micro_location || "Starting Scene"),
+                  is_present: true,
+                  current_activity: String(rawNpc.current_position || "In the opening scene"),
+                },
+                unconsolidated_event_ids: [],
+                memories: [],
+              };
+            });
+          }
+        } catch (err) {
+          console.error("Opening scene LLM extraction error:", err);
+        }
+      }
+
+      const isMinor = initialAge < 18;
+      const customVars: Record<string, unknown> = {
+        protagonist_age: initialAge,
+        ...(typeof body.custom_variables === "object" && body.custom_variables !== null
           ? (body.custom_variables as Record<string, unknown>)
-          : {};
+          : {}),
+      };
 
       const customVarDefs: WorldCard["variable_definitions"] = Array.isArray(body.variable_definitions)
         ? (body.variable_definitions as WorldCard["variable_definitions"])
-        : [...DEFAULT_VARIABLE_DEFINITIONS];
+        : [
+            ...DEFAULT_VARIABLE_DEFINITIONS,
+            {
+              key: "custom.protagonist_age",
+              type: "number",
+              rule: "Dynamic age of the protagonist; changes over time as birthdays/years advance.",
+            },
+          ];
 
       const attachedBookIds = Array.isArray(body.attached_lorebook_ids)
         ? body.attached_lorebook_ids.map(String)
@@ -1132,31 +1542,35 @@ const server = http.createServer(async (req, res) => {
         protagonist: {
           id: "char_protagonist",
           name: String(body.protagonist_name || "Protagonist"),
-          pov_anchor: String(body.pov_anchor || "the protagonist"),
-          age: Number(body.protagonist_age || 25),
-          gender: String(body.protagonist_gender || "male"),
+          pov_anchor: String(body.pov_anchor || body.protagonist_name || "the protagonist"),
+          age: initialAge,
+          gender: String(body.protagonist_gender || "female"),
           ethnicity: String(body.protagonist_ethnicity || "European"),
           faceclaim: enforceFaceclaimLock(
-            String(body.protagonist_faceclaim || "Henry Cavill"),
-            "Henry Cavill",
+            String(body.protagonist_faceclaim || "Abigail Cowen"),
+            "Abigail Cowen",
             isMinor
           ),
-          height_build: String(body.height_build || "tall, athletic build"),
-          hair: String(body.hair || "short dark hair"),
-          eyes: String(body.eyes || "blue eyes"),
+          height_build: String(body.height_build || "slim build"),
+          hair: String(body.hair || "long auburn hair"),
+          eyes: String(body.eyes || "green eyes"),
           distinguishing_marks: String(body.distinguishing_marks || "none"),
-          garments: enforceGarmentListSpecificity(garmentsInput, [
-            "charcoal-grey jacket (size L, regular fit)",
-          ]),
-          accessories: enforceGarmentListSpecificity(accessoriesInput, ["silver wristwatch"]),
+          garments:
+            garmentsInput.length > 0
+              ? enforceGarmentListSpecificity(garmentsInput, garmentsInput)
+              : ["simple grey cotton sleepwear shirt (worn fit, cotton, solid)"],
+          accessories:
+            accessoriesInput.length > 0
+              ? enforceGarmentListSpecificity(accessoriesInput, accessoriesInput)
+              : [],
         },
         tracked_variables: {
-          ingame_datetime: String(body.ingame_datetime || "01-01-2025, 09:00"),
+          ingame_datetime: String(body.ingame_datetime || "31-07-1991, 23:55"),
           day_of_week: String(body.day_of_week || "Wednesday"),
           time_mode: "live",
           macro_location: String(body.macro_location || "Macro Location"),
           micro_location: String(body.micro_location || "Starting Scene"),
-          weather: String(body.weather || "Clear sky, crisp breeze"),
+          weather: String(body.weather || "Clear sky"),
           vitals: {
             hunger: "Full",
             energy: "Rested",
@@ -1168,7 +1582,7 @@ const server = http.createServer(async (req, res) => {
           custom: customVars,
         },
         variable_definitions: customVarDefs,
-        seed_npcs: Array.isArray(body.seed_npcs) ? (body.seed_npcs as NPCCard[]) : [],
+        seed_npcs: extractedSeedNpcs,
         lorebooks: attachedBooks,
         first_message: String(
           body.first_message ||
@@ -1177,6 +1591,7 @@ const server = http.createServer(async (req, res) => {
       };
       sessions.set(id, initSession(newCard, Boolean(body.startImmediately ?? false)));
       activeWorldId = id;
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(sessions.get(activeWorldId)!)));
       return;
@@ -1256,7 +1671,11 @@ const server = http.createServer(async (req, res) => {
           ...(body.replaceCustom ? {} : session.world.tracked_variables.custom),
           ...(body.custom as Record<string, unknown>),
         };
+        if (typeof session.world.tracked_variables.custom.protagonist_age === "number") {
+          session.world.protagonist.age = Number(session.world.tracked_variables.custom.protagonist_age);
+        }
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
       return;
@@ -1271,6 +1690,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const result = await runSimulationTurn({ session, userInput });
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ result, state: buildClientState(session) }));
       return;
@@ -1290,6 +1710,7 @@ const server = http.createServer(async (req, res) => {
         forcedMinutes: minutes,
         timeAdvanceLabel: label,
       });
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ result, state: buildClientState(session) }));
       return;

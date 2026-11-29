@@ -887,79 +887,76 @@ function renderWorldCardsManagerView(vp) {
         </div>
       </div>
 
-      <!-- 2. PROTAGONIST & ATOMIC VISUAL LOCK BUILDER -->
+      <!-- 2. PROTAGONIST PERMANENT BASE IDENTITY (NO STATIC AGE OR HARDCODED GARMENTS!) -->
       <div class="panel-card">
         <div class="panel-title">
-          <span>2. 🎨 Protagonist &amp; Atomic Visual Lock Builder</span>
-          <span class="pill-tag emerald">Injected into Slot [8] &amp; Visual Agent</span>
+          <span>2. 🎭 Protagonist Permanent Base Identity &amp; Faceclaim</span>
+          <span class="pill-tag emerald">Age &amp; Garments Are Dynamic Variables — Not Hardcoded!</span>
         </div>
-        <div class="small-muted">Every visual attribute below is locked into the 3D Scene &amp; Character Visual Lock every turn. Minors (&lt;18) are automatically suffixed with <code>(younger)</code> on their Faceclaim.</div>
+        <div class="small-muted">
+          Only define the protagonist's permanent identity here. <strong>Age</strong> is a tracked variable that advances over time as dates/years pass, and <strong>Garments &amp; Accessories</strong> are extracted automatically from your Opening First Message and updated dynamically every turn by the Visual &amp; Variable Agents as clothes change in the story.
+        </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Protagonist Full Name</label>
-            <input id="nwProtName" value="${hasActiveWorld ? p.name : ""}" placeholder="e.g., Peter Parker" style="width:100%;" />
+            <input id="nwProtName" value="${hasActiveWorld ? p.name : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">POV Anchor ("the &lt;surname&gt;")</label>
-            <input id="nwPovAnchor" value="${hasActiveWorld ? p.pov_anchor : ""}" placeholder="e.g., the parker" style="width:100%;" />
+            <label class="field-label">POV Anchor</label>
+            <input id="nwPovAnchor" value="${hasActiveWorld ? p.pov_anchor : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Mandatory Real-Actor Faceclaim</label>
-            <input id="nwFaceclaim" value="${hasActiveWorld ? p.faceclaim : ""}" placeholder="e.g., Andrew Garfield" style="width:100%;" />
+            <input id="nwFaceclaim" value="${hasActiveWorld ? p.faceclaim : ""}" placeholder="e.g., Abigail Cowen (auto-adds (younger) when minor)" style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
-            <label class="field-label">Age</label>
-            <input id="nwProtAge" type="number" value="${p.age || 25}" style="width:100%;" />
-          </div>
-          <div>
             <label class="field-label">Gender</label>
-            <input id="nwProtGender" value="${p.gender || "male"}" style="width:100%;" />
+            <input id="nwProtGender" value="${p.gender || "female"}" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Ethnicity</label>
-            <input id="nwProtEthnicity" value="${p.ethnicity || "white American"}" style="width:100%;" />
+            <input id="nwProtEthnicity" value="${p.ethnicity || "white British"}" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Base Height &amp; Build</label>
+            <input id="nwHeightBuild" value="${p.height_build || "short, slim"}" style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
-            <label class="field-label">Qualitative Height &amp; Weight / Build</label>
-            <input id="nwHeightBuild" value="${p.height_build || "tall, lean athletic build"}" style="width:100%;" />
-          </div>
-          <div>
             <label class="field-label">Hair (Length, Colour &amp; Style)</label>
-            <input id="nwHair" value="${p.hair || "messy chestnut-brown hair"}" style="width:100%;" />
+            <input id="nwHair" value="${p.hair || "long, auburn, silky hair"}" style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">Eyes &amp; Distinguishing Facial Features</label>
-            <input id="nwEyes" value="${p.eyes || "warm brown eyes"}" style="width:100%;" />
-          </div>
-        </div>
-        <div>
-          <label class="field-label">Distinguishing Marks / Scars</label>
-          <input id="nwMarks" value="${p.distinguishing_marks || "none"}" style="width:100%;" />
-        </div>
-        <div class="form-grid-2">
-          <div>
-            <label class="field-label">👕 Protagonist Garments (One per line — MUST include Colour, Make, Size, Fit, Fabric, Pattern)</label>
-            <textarea id="nwGarmentsText" rows="4" style="width:100%;" placeholder="charcoal-grey wool trench coat (size L, tailored fit, Burberry, solid)\ncrisp white cotton dress shirt (size L, slim fit, unbranded, solid)\ndark-navy wool trousers (size L, straight fit)">${(p.garments || []).join("\n")}</textarea>
+            <label class="field-label">Eyes</label>
+            <input id="nwEyes" value="${p.eyes || "green eyes"}" style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">🕶️ Protagonist Accessories (One per line — MUST include explicit Colour &amp; Type)</label>
-            <textarea id="nwAccessoriesText" rows="4" style="width:100%;" placeholder="black leather fedora hat\nbrushed-silver mechanical wristwatch on left wrist">${(p.accessories || []).join("\n")}</textarea>
+            <label class="field-label">Permanent Distinguishing Marks / Scars</label>
+            <input id="nwMarks" value="${p.distinguishing_marks || "none"}" style="width:100%;" />
           </div>
         </div>
       </div>
 
-      <!-- 3. TRACKED VARIABLES & LADDERS BUILDER -->
+      <!-- 3. TRACKED VARIABLES & DYNAMIC STATE SCHEMA BUILDER -->
       <div class="panel-card">
         <div class="panel-title">
-          <span>3. 📊 Tracked Variables &amp; Ladders Schema Builder</span>
+          <span>3. 📊 Tracked Variables (Extracted &amp; Updated Over Time by Agents)</span>
           <button id="btnAddCustomVarRow" class="btn">+ Add Custom Tracked Variable</button>
         </div>
         <div class="small-muted">
-          The 6 core qualitative Needs Ladders (<strong>🍽️ Hunger, ⚡ Energy, 🧼 Hygiene, 🚻 Bladder/Bowel, 🔥 Arousal, ❤️ Health</strong>) are tracked automatically every turn. Add any custom world variables below (e.g., <code>galleons</code>, <code>worldline_z</code>, <code>mana_ladder</code>, <code>faction_reputation</code>) for the Variable Updater Agent to maintain:
+          The Variable Updater Agent &amp; Visual Agent automatically extract and update these dynamic variables over time from your First Message and every turn:
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <span class="pill-tag emerald">⏳ ingame_datetime &amp; day_of_week</span>
+            <span class="pill-tag emerald">🎂 protagonist_age (currently: ${v.custom?.protagonist_age ?? p.age})</span>
+            <span class="pill-tag emerald">👕 protagonist_garments (dynamic scene attire)</span>
+            <span class="pill-tag emerald">🎒 protagonist_accessories (dynamic worn/held items)</span>
+            <span class="pill-tag emerald">📍 macro_location &amp; micro_location</span>
+            <span class="pill-tag emerald">🌧️ weather &amp; lighting</span>
+            <span class="pill-tag emerald">🍽️ 6 Qualitative Vitals Ladders</span>
+          </div>
         </div>
 
         <div id="customVarsBuilderList" style="display:flex;flex-direction:column;gap:10px;">
@@ -1108,20 +1105,10 @@ function renderWorldCardsManagerView(vp) {
     const attachedBookIds = Array.from(vp.querySelectorAll(".chk-attach-lb:checked")).map(
       (el) => el.value
     );
-    const garments = document
-      .getElementById("nwGarmentsText")
-      .value.split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const accessories = document
-      .getElementById("nwAccessoriesText")
-      .value.split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
 
     return {
       name: document.getElementById("nwName").value.trim() || "Custom World",
-      ingame_datetime: document.getElementById("nwDatetime").value.trim() || "01-01-2025, 09:00",
+      ingame_datetime: document.getElementById("nwDatetime").value.trim() || "31-07-1991, 23:55",
       day_of_week: document.getElementById("nwDayOfWeek").value.trim() || "Wednesday",
       macro_location: document.getElementById("nwMacroLoc").value.trim() || "Macro Location",
       micro_location: document.getElementById("nwMicroLoc").value.trim() || "Starting Scene",
@@ -1131,16 +1118,13 @@ function renderWorldCardsManagerView(vp) {
       first_message: document.getElementById("nwFirstMsg").value,
       protagonist_name: document.getElementById("nwProtName").value.trim() || "Protagonist",
       pov_anchor: document.getElementById("nwPovAnchor").value.trim() || "the protagonist",
-      protagonist_faceclaim: document.getElementById("nwFaceclaim").value.trim() || "Henry Cavill",
-      protagonist_age: Number(document.getElementById("nwProtAge").value || 25),
-      protagonist_gender: document.getElementById("nwProtGender").value.trim() || "male",
+      protagonist_faceclaim: document.getElementById("nwFaceclaim").value.trim() || "Abigail Cowen",
+      protagonist_gender: document.getElementById("nwProtGender").value.trim() || "female",
       protagonist_ethnicity: document.getElementById("nwProtEthnicity").value.trim() || "European",
       height_build: document.getElementById("nwHeightBuild").value.trim(),
       hair: document.getElementById("nwHair").value.trim(),
       eyes: document.getElementById("nwEyes").value.trim(),
       distinguishing_marks: document.getElementById("nwMarks").value.trim(),
-      garments,
-      accessories,
       custom_variables: customObj,
       variable_definitions: varDefs,
       attached_lorebook_ids: attachedBookIds,
@@ -1148,6 +1132,7 @@ function renderWorldCardsManagerView(vp) {
   };
 
   document.getElementById("btnCreateWorldSubmit").addEventListener("click", async () => {
+    setStatus("🧠 Extracting initial variables, age, garments & NPCs from First Message...");
     const payload = collectWorldFormPayload();
     appState = await api("/api/world/create", "POST", { ...payload, startImmediately: true });
     setStatus(`🌍 Created & launched World Card "${appState.world.name}"`);
@@ -1171,15 +1156,12 @@ function renderWorldCardsManagerView(vp) {
           name: payload.protagonist_name,
           pov_anchor: payload.pov_anchor,
           faceclaim: payload.protagonist_faceclaim,
-          age: payload.protagonist_age,
           gender: payload.protagonist_gender,
           ethnicity: payload.protagonist_ethnicity,
           height_build: payload.height_build,
           hair: payload.hair,
           eyes: payload.eyes,
           distinguishing_marks: payload.distinguishing_marks,
-          garments: payload.garments,
-          accessories: payload.accessories,
         },
         custom: payload.custom_variables,
         replaceCustom: true,
