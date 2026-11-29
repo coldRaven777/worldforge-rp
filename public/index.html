@@ -982,6 +982,59 @@
       border-color: var(--accent);
       background: rgba(16, 185, 129, 0.09);
     }
+
+    /* UNREAD RED NOTIFICATION BADGE FOR OFF-SCREEN LOCATIONS */
+    @keyframes wfRedPulse {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      50% { transform: scale(1.06); box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+    }
+
+    .unread-red-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #ef4444;
+      color: #ffffff;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      animation: wfRedPulse 2s infinite;
+    }
+
+    .unread-red-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ef4444;
+      display: inline-block;
+      box-shadow: 0 0 8px #ef4444;
+    }
+
+    /* CONFIRM DELETE MODAL */
+    .confirm-modal-window {
+      width: min(460px, 92vw);
+      background: #0c0f14;
+      border: 1px solid rgba(248, 113, 113, 0.45);
+      border-radius: 14px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .btn-danger-solid {
+      background: #dc2626 !important;
+      border-color: #ef4444 !important;
+      color: #ffffff !important;
+      font-weight: 600;
+    }
+
+    .btn-danger-solid:hover {
+      background: #ef4444 !important;
+    }
   </style>
 </head>
 <body>
@@ -1039,6 +1092,40 @@
         </div>
       </div>
       <div class="npc-social-layout" id="npcSocialModalBody"></div>
+    </div>
+  </div>
+
+  <!-- FULL-SCREEN OFF-SCREEN WORLD & LOCATIONS HUB MODAL -->
+  <div class="prompt-modal-backdrop" id="offscreenWorldModal">
+    <div class="prompt-modal-window" style="width:min(1360px, 96vw);height:min(90vh, 940px);">
+      <div class="prompt-modal-header">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <strong style="font-size:15px;color:#c084fc;">🌐 Off-Screen World Simulator — Autonomous Locations, Present NPCs, Dialogue Beats &amp; Ripples</strong>
+          <span class="badge badge-purple" id="offscreenModalSummaryBadge">0 Locations</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="btnMarkAllOffscreenRead" style="padding:5px 11px;font-size:12px;">✓ Mark All Locations Read</button>
+          <button id="btnCloseOffscreenModal" style="padding:5px 12px;font-size:12px;">✕ Close Off-Screen Hub</button>
+        </div>
+      </div>
+      <div class="npc-social-layout" id="offscreenWorldModalBody"></div>
+    </div>
+  </div>
+
+  <!-- UNIVERSAL DELETE CONFIRMATION POPUP MODAL -->
+  <div class="prompt-modal-backdrop" id="confirmDeleteModal" style="z-index:220;">
+    <div class="confirm-modal-window">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:22px;">⚠️</span>
+        <strong style="font-size:16px;color:#f87171;" id="confirmDeleteTitle">Confirm Deletion</strong>
+      </div>
+      <div style="font-size:13.5px;line-height:1.55;color:var(--text-primary);" id="confirmDeleteMessage">
+        Are you sure you want to delete this item?
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
+        <button id="btnCancelConfirmDelete" style="padding:7px 16px;font-size:13px;">Cancel</button>
+        <button id="btnExecuteConfirmDelete" class="btn-danger-solid" style="padding:7px 18px;font-size:13px;">🗑️ Yes, Delete</button>
+      </div>
     </div>
   </div>
 

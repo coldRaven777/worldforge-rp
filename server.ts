@@ -209,13 +209,46 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
     world.name.toLowerCase().includes("potter") ||
     world.description.toLowerCase().includes("hogwarts");
 
-  const defaultOffscreenPool: Array<Partial<NPCCard> & { name: string; location: string; agenda: string; bio: string; voice: string; faceclaim: string; age: number; gender: string }> = isWizarding
+  const defaultOffscreenPool: Array<{
+    name: string;
+    age: number;
+    gender: string;
+    ethnicity: string;
+    faceclaim: string;
+    height_build: string;
+    hair: string;
+    eyes: string;
+    facial_features: string;
+    distinguishing_marks: string;
+    garments: string[];
+    accessories: string[];
+    location: string;
+    bio: string;
+    voice: string;
+    agenda: string;
+  }> = isWizarding
     ? [
         {
           name: "Albus Dumbledore",
           age: 110,
           gender: "male",
+          ethnicity: "white British",
           faceclaim: "Richard Harris",
+          height_build: "tall and slender, thin aged frame",
+          hair: "waist-length silver-white hair and long silver-white beard tucked into belt",
+          eyes: "bright piercing light-blue eyes behind half-moon spectacles",
+          facial_features: "deeply lined weathered face, long crooked nose that looks broken at least twice, serene half-smile",
+          distinguishing_marks: "scar above left knee shaped like the London Underground map",
+          garments: [
+            "floor-length midnight-purple velvet wizard robes embroidered with silver crescent moons and stars (size L, flowing tailored fit, heavy velvet)",
+            "high-collared cream silk tunic shirt underneath (size L, regular fit, silk)",
+            "pointed dark-purple leather buckled boots",
+          ],
+          accessories: [
+            "silver-wire half-moon spectacles perched on crooked nose",
+            "fifteen-inch elder-wood wand with Thestral tail-hair core",
+            "gold pocket watch with twelve hands and orbiting planets",
+          ],
           location: "Hogwarts Castle — Headmaster's Office",
           bio: "Headmaster of Hogwarts School of Witchcraft and Wizardry who dispatched Hagrid to deliver Caroline Potter's letter.",
           voice: "Calm, measured, grandfatherly cadence with quiet gravity",
@@ -225,7 +258,24 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Quirinus Quirrell",
           age: 28,
           gender: "male",
+          ethnicity: "white British",
           faceclaim: "Ian Hart",
+          height_build: "medium height, lean and hunched nervous build",
+          hair: "concealed beneath a heavy wrapped purple cloth turban",
+          eyes: "wide darting pale-hazel eyes with dark hollows underneath",
+          facial_features: "pallid sunken cheeks, twitching lower lip, gaunt tense jawline",
+          distinguishing_marks: "faint garlic odor clinging to his skin and collar",
+          garments: [
+            "tightly wrapped deep-violet silk turban around head (layered heavy silk, solid purple)",
+            "high-necked black wool traveling cloak (size M, draped fit, coarse wool)",
+            "charcoal-grey pinstriped worsted-wool waistcoat (size M, buttoned fit)",
+            "wrinkled off-white linen collared shirt (size M, regular fit)",
+            "dark-grey wool trousers (size M, straight fit)",
+          ],
+          accessories: [
+            "nine-inch alder-wood wand with unicorn hair core tucked inside cloak sleeve",
+            "folded parchment diagram of Gringotts subterranean vaults",
+          ],
           location: "The Leaky Cauldron — Room 11 (London)",
           bio: "Nervous Defense Against the Dark Arts professor secretly hosting a weakened dark spirit beneath his purple turban.",
           voice: "Rapid, anxious stammer ('P-please, I m-must...')",
@@ -235,7 +285,23 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Minerva McGonagall",
           age: 56,
           gender: "female",
+          ethnicity: "white Scottish",
           faceclaim: "Maggie Smith",
+          height_build: "tall, ramrod-straight posture, trim and sinewy build",
+          hair: "jet-black hair pulled back into a tight, severe Victorian bun at the nape",
+          eyes: "sharp dark-green eyes framed by square spectacles",
+          facial_features: "high cheekbones, thin pursed lips, stern patrician nose, alert brow",
+          distinguishing_marks: "faint spectacle-like markings around her eyes from Animagus form",
+          garments: [
+            "floor-length emerald-green Highland tartan wool over-robe (size M, tailored structured fit, heavy Scottish wool)",
+            "black wool pointed witch's hat tilted slightly on head",
+            "high-necked black silk blouse fastened at throat with a silver thistle brooch (size M, fitted)",
+          ],
+          accessories: [
+            "square wire-rimmed spectacles",
+            "nine-and-a-half-inch fir-wood wand with dragon heartstring core",
+            "parchment scroll of 1991 Hogwarts first-year acceptance names and eagle-feather quill",
+          ],
           location: "Hogwarts Castle — Deputy Headmistress's Study",
           bio: "Stern, principled Deputy Headmistress of Hogwarts and Head of Gryffindor House.",
           voice: "Crisp, clipped Scottish brogue; formal and no-nonsense",
@@ -245,7 +311,23 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Severus Snape",
           age: 31,
           gender: "male",
+          ethnicity: "white British",
           faceclaim: "Alan Rickman",
+          height_build: "tall, thin, sallow-skinned and angular build with sweeping posture",
+          hair: "shoulder-length lank, greasy jet-black hair parting like curtains around his face",
+          eyes: "cold, fathomless black eyes",
+          facial_features: "prominent hooked aquiline nose, sallow hollow cheeks, perpetual sneering curl at corner of mouth",
+          distinguishing_marks: "faint faded Dark Mark concealed on left inner forearm beneath cuff",
+          garments: [
+            "billowing floor-length black wool teaching cloak (size L, sweeping wide cut, heavy matte wool)",
+            "high-collared black buttoned frock coat with twenty jet-black buttons from throat to waist (size L, tailored fit, fine wool)",
+            "narrow black wool trousers (size L, straight fit)",
+            "black dragon-hide boots",
+          ],
+          accessories: [
+            "thirteen-and-a-half-inch ebony-wood wand",
+            "crystal phial of shimmering silver potion held between long ink-stained fingers",
+          ],
           location: "Hogwarts Dungeons — Potions Master's Chambers",
           bio: "Potions Master at Hogwarts with a bitter history with James Potter and a fiercely guarded vow to protect Lily's child.",
           voice: "Low, silky, sneering baritone with deliberate pauses",
@@ -255,7 +337,22 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Griphook",
           age: 48,
           gender: "male",
+          ethnicity: "goblin (swarthy pale-olive skin)",
           faceclaim: "Warwick Davis",
+          height_build: "short goblin stature, wiry and compact build",
+          hair: "thinning coarse iron-grey hair swept back behind pointed ears",
+          eyes: "gleaming slanted black eyes",
+          facial_features: "long pointed nose, high domed forehead, wide mouth with sharp pointed teeth, long tapering ears",
+          distinguishing_marks: "ink-stained long spindly fingers with pointed nails",
+          garments: [
+            "burgundy-red brocade goblin bank waistcoat with brass buttons (size S, tailored fit, silk brocade)",
+            "crisp white linen dress shirt with rolled cuffs and black sleeve-garters (size S, fitted)",
+            "charcoal-black tailored wool trousers (size S, straight fit)",
+          ],
+          accessories: [
+            "heavy brass ring of Gringotts subterranean vault keys at belt",
+            "enchanted silver lantern casting a cold blue beam",
+          ],
           location: "Diagon Alley — Gringotts Wizarding Bank (Lower Vaults)",
           bio: "Senior vault keeper at Gringotts Wizarding Bank overseeing high-security subterranean vaults.",
           voice: "Sharp, raspy, businesslike cadence",
@@ -267,7 +364,19 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Director Marcus Vance",
           age: 46,
           gender: "male",
+          ethnicity: "Northern European",
           faceclaim: "Mads Mikkelsen",
+          height_build: "tall, lean and broad-shouldered athletic build",
+          hair: "silver-streaked ash-brown hair swept neatly back",
+          eyes: "icy steel-grey eyes",
+          facial_features: "razor-sharp cheekbones, thin scar along left eyebrow, stoic jawline",
+          distinguishing_marks: "faint dueling scar across left cheekbone",
+          garments: [
+            "charcoal-grey three-piece Savile Row wool suit (size L, tailored slim fit, herringbone wool)",
+            "crisp pale-blue Egyptian cotton dress shirt (size L, fitted)",
+            "burgundy silk tie with silver tie-bar",
+          ],
+          accessories: ["platinum chronograph wristwatch on left wrist", "encrypted leather dossier"],
           location: `${world.tracked_variables.macro_location} — Central Command Office`,
           bio: "Regional power broker monitoring factions across the city.",
           voice: "Cool, clipped baritone",
@@ -277,7 +386,19 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Elena Rostova",
           age: 29,
           gender: "female",
+          ethnicity: "Eastern European",
           faceclaim: "Jodie Comer",
+          height_build: "tall, lithe and agile build",
+          hair: "shoulder-length honey-blonde wavy hair pinned back on one side",
+          eyes: "calculating hazel-green eyes",
+          facial_features: "expressive arched brows, high cheekbones, wry smirk",
+          distinguishing_marks: "small mole below right collarbone",
+          garments: [
+            "oxblood-red leather trench coat (size S, belted fit, supple calfskin leather)",
+            "black ribbed merino-wool turtleneck sweater (size S, form-fitting)",
+            "dark-indigo slim-fit denim jeans (size S)",
+          ],
+          accessories: ["brass cipher key on a black cord", "compact silver field transceiver"],
           location: `${world.tracked_variables.macro_location} — Old Quarter Safe House`,
           bio: "Independent intelligence courier operating in the shadows.",
           voice: "Dry, quick-witted cadence",
@@ -287,7 +408,19 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Inspector Arthur Pendelton",
           age: 52,
           gender: "male",
+          ethnicity: "white British",
           faceclaim: "Gary Oldman",
+          height_build: "medium height, wiry and slightly stooped build",
+          hair: "tousled salt-and-pepper brown hair",
+          eyes: "tired, observant amber-brown eyes behind wire-rimmed glasses",
+          facial_features: "lined forehead, neatly trimmed greying moustache, weathered cheeks",
+          distinguishing_marks: "nicotine stain on right index finger",
+          garments: [
+            "rumpled tan gabardine raincoat (size M, loose fit, water-stained cotton gabardine)",
+            "brown tweed jacket with leather elbow patches (size M, regular fit, Harris tweed)",
+            "off-white Oxford shirt with loosened striped tie",
+          ],
+          accessories: ["wire-rimmed reading glasses", "dog-eared leather casebook and fountain pen"],
           location: `${world.tracked_variables.macro_location} — Precinct Archives`,
           bio: "Veteran investigator piecing together recent disturbances.",
           voice: "Gravelly, world-weary tone",
@@ -297,13 +430,64 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
           name: "Victor Thorne",
           age: 38,
           gender: "male",
+          ethnicity: "white Irish",
           faceclaim: "Cillian Murphy",
+          height_build: "medium height, lean and sinewy build",
+          hair: "dark chestnut hair with an undercut cropped close at the sides",
+          eyes: "striking ice-blue eyes",
+          facial_features: "hollow cheeks, chiseled angular jaw, intense unblinking gaze",
+          distinguishing_marks: "faint burn mark on back of right hand",
+          garments: [
+            "heavy navy-blue wool peacoat with upturned collar (size M, tailored fit, melton wool)",
+            "charcoal-grey fisherman's knit sweater (size M, regular fit, heavy wool)",
+            "black canvas work trousers (size M, straight fit)",
+          ],
+          accessories: ["black leather fingerless gloves", "steel shipping manifest clipboard"],
           location: `${world.tracked_variables.macro_location} — Waterfront Warehouse 4`,
           bio: "Logistics fixer managing nocturnal shipments.",
           voice: "Quiet, intense whisper",
           agenda: "Move sensitive cargo before dawn patrols arrive.",
         },
       ];
+
+  // Upgrade any existing NPC that still had lazy placeholder physical strings ("distinctive build", "natural styled hair", etc.)
+  for (const existingNpc of npcs) {
+    const matchTemplate = defaultOffscreenPool.find(
+      (c) => c.name.toLowerCase() === existingNpc.name.toLowerCase()
+    );
+    const hasLazyPhysicals =
+      /distinctive build|natural styled hair|distinctive features|average build/i.test(
+        `${existingNpc.physical?.height_build} ${existingNpc.physical?.hair} ${existingNpc.physical?.facial_features}`
+      );
+    if (matchTemplate && hasLazyPhysicals) {
+      existingNpc.ethnicity = matchTemplate.ethnicity;
+      existingNpc.physical = {
+        height_build: matchTemplate.height_build,
+        hair: matchTemplate.hair,
+        eyes: matchTemplate.eyes,
+        facial_features: matchTemplate.facial_features,
+        distinguishing_marks: matchTemplate.distinguishing_marks,
+      };
+      existingNpc.visual_state = {
+        garments: [...matchTemplate.garments],
+        accessories: [...matchTemplate.accessories],
+        current_position: `at ${existingNpc.location_state.current_location}`,
+      };
+    } else if (hasLazyPhysicals) {
+      if (/distinctive build|average build/i.test(existingNpc.physical.height_build)) {
+        existingNpc.physical.height_build =
+          existingNpc.gender === "female"
+            ? "tall, slender and poised build"
+            : "tall, broad-shouldered and lean build";
+      }
+      if (/natural styled hair/i.test(existingNpc.physical.hair)) {
+        existingNpc.physical.hair = "shoulder-length wavy dark-chestnut hair parted neatly";
+      }
+      if (/distinctive features/i.test(existingNpc.physical.facial_features || "")) {
+        existingNpc.physical.facial_features = "sharp cheekbones, expressive brow, defined jawline";
+      }
+    }
+  }
 
   for (const candidate of defaultOffscreenPool) {
     const offscreenLocations = new Set(
@@ -317,19 +501,19 @@ function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[
         name: candidate.name,
         age: candidate.age,
         gender: candidate.gender,
-        ethnicity: "white British",
+        ethnicity: candidate.ethnicity,
         faceclaim: candidate.faceclaim,
         is_minor: candidate.age < 18,
         physical: {
-          height_build: "distinctive build",
-          hair: "natural styled hair",
-          eyes: "piercing eyes",
-          facial_features: "distinctive features",
-          distinguishing_marks: "none",
+          height_build: candidate.height_build,
+          hair: candidate.hair,
+          eyes: candidate.eyes,
+          facial_features: candidate.facial_features,
+          distinguishing_marks: candidate.distinguishing_marks,
         },
         visual_state: {
-          garments: ["dark tailored wool robes (size L, regular fit, solid wool)"],
-          accessories: ["wooden wand held at side"],
+          garments: [...candidate.garments],
+          accessories: [...candidate.accessories],
           current_position: `at ${candidate.location}`,
         },
         psychology: {
@@ -435,7 +619,28 @@ function discoverOpenRouterKey(): string {
   return "";
 }
 
+function discoverGraydientKey(): string {
+  if (process.env.GRAYDIENT_API_KEY) return process.env.GRAYDIENT_API_KEY;
+  const candidateSecretPaths = [
+    "C:/SillyTavern/data/default-user/secrets.json",
+    "C:/SillyTavern-Launcher/SillyTavern/data/default-user/secrets.json",
+  ];
+  for (const sp of candidateSecretPaths) {
+    try {
+      if (fs.existsSync(sp)) {
+        const parsed = JSON.parse(fs.readFileSync(sp, "utf8"));
+        const k = parsed.api_key_graydient || parsed.graydient_api_key || parsed.GRAYDIENT_API_KEY;
+        if (typeof k === "string" && k.trim()) return k.trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return "";
+}
+
 const discoveredApiKey = discoverOpenRouterKey();
+const discoveredGraydientKey = discoverGraydientKey();
 const USER_STORE_PATH = path.join(__dirname, "data", "user-store.json");
 
 let activeWorldId = "";
@@ -479,11 +684,11 @@ let providerSettings: {
     maxTokens: 1500,
     enablePromptCaching: true,
   },
-  imageProviderType: "svg_preview",
+  imageProviderType: discoveredGraydientKey ? "graydient" : "svg_preview",
   falApiKey: process.env.FAL_KEY ?? "",
   falEndpoint: "fal-ai/flux/dev",
   comfyBaseUrl: "http://127.0.0.1:8188",
-  graydientApiKey: process.env.GRAYDIENT_API_KEY ?? "",
+  graydientApiKey: discoveredGraydientKey,
   graydientWorkflow: "flux-dev",
 };
 
@@ -538,7 +743,13 @@ function loadUserStoreFromDisk(): void {
     }
     if (Array.isArray(raw.worldCards)) {
       for (const wc of raw.worldCards) {
-        if (wc && wc.id) worldCardsLibrary.set(wc.id, structuredClone(wc));
+        if (wc && wc.id) {
+          const clonedWc = structuredClone(wc);
+          if (Array.isArray(clonedWc.seed_npcs)) {
+            ensureOffscreenWorldLocationsAndActors(clonedWc, clonedWc.seed_npcs);
+          }
+          worldCardsLibrary.set(clonedWc.id, clonedWc);
+        }
       }
     }
     if (Array.isArray(raw.worlds)) {
@@ -566,7 +777,7 @@ function loadUserStoreFromDisk(): void {
         const sessId = String(wItem.sessionId || wItem.world.id);
         const sess = initSession(
           wItem.world,
-          Boolean(wItem.hasStarted),
+          Boolean(wItem.hasStarted || (Array.isArray(wItem.chatHistory) && wItem.chatHistory.length > 0)),
           sessId,
           wItem.chatTitle || `${wItem.world.name} — Chat #1`
         );
@@ -823,10 +1034,13 @@ function generateSvgSceneDataUrl(params: {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+let lastImageProviderError = "";
+
 async function generateLiveSceneImageOnTheFly(
   txt2imgPrompt: string,
   fallbackUrl: string
 ): Promise<string> {
+  lastImageProviderError = "";
   if (providerSettings.imageProviderType !== "svg_preview") {
     try {
       const imgConfig: ImageProviderConfig =
@@ -850,6 +1064,7 @@ async function generateLiveSceneImageOnTheFly(
       const liveImg = await generateSceneImage(imgConfig, { positivePrompt: txt2imgPrompt });
       if (liveImg.imageUrl) return liveImg.imageUrl;
     } catch (err) {
+      lastImageProviderError = (err as Error)?.message || String(err);
       console.error("Configured image provider error:", err);
     }
   }
@@ -1103,10 +1318,33 @@ Given the current World State, Player Action, Narrator Prose, and the 4–5 Off-
     {
       "location": string (exact off-screen location name from offscreen_locations),
       "npc_ids": string[] (IDs of the off-screen NPCs at that location),
-      "event_summary": string (1-2 sentence sequential causal summary of what those off-screen NPCs are doing right now at that specific location to advance their private agenda. CRITICAL: Zero omniscience and zero omnipresence! Off-screen NPCs DO NOT know what just happened in the protagonist's room!)
+      "event_summary": string (RICH 3-4 SENTENCE MINI-SCENE [60-100 words] at that off-screen location: include concrete physical sensory action, at least one line of in-character spoken dialogue or muttered monologue in quotes "...", and a tangible ripple/consequence on the world! CRITICAL: Zero omniscience and zero omnipresence! Off-screen NPCs DO NOT know what just happened inside the protagonist's room!),
+      "ripple_effect": string (1-sentence concrete ripple/consequence this off-screen beat sets in motion for the wider world)
     }
   ],
-  "new_npcs": []
+  "new_npcs": [
+    {
+      "name": string,
+      "age": number,
+      "gender": "male" | "female",
+      "ethnicity": string (concrete skin tone / ethnicity),
+      "faceclaim": string (mandatory real actor/actress name),
+      "height_build": string (CONCRETE qualitative height and build, e.g. "tall and lanky, narrow shoulders" — NEVER write vague words like "distinctive build" or "average build"),
+      "hair": string (CONCRETE color, length, texture, and style, e.g. "shoulder-length lank jet-black hair" — NEVER write "natural styled hair"),
+      "eyes": string (CONCRETE eye color and shape),
+      "facial_features": string (CONCRETE facial anatomy: nose shape, cheekbones, jawline, lips, brow — NEVER write "distinctive features"),
+      "distinguishing_marks": string,
+      "garments": string[] (explicit size, make/brand, colour, pattern, fabric for every piece),
+      "accessories": string[],
+      "current_position": string,
+      "bio": string,
+      "personality": string,
+      "voice_and_tics": string,
+      "private_agenda": string,
+      "is_present": boolean,
+      "current_location": string
+    }
+  ]
 }`,
           },
           {
@@ -1320,14 +1558,21 @@ Given the current World State, Player Action, Narrator Prose, and the 4–5 Off-
     );
 
     const offscreenEventContent = matchedLlmLoc
-      ? matchedLlmLoc.event_summary.trim()
-      : lastLocEvent
-        ? `Continuing from Event #${lastLocEvent.id} at ${locName}, ${actorsAtLoc
-            .map((a) => a.name)
-            .join(" & ")} advanced their off-screen agenda: ${primaryActor.psychology.private_agenda}`
-        : `At ${locName}, ${actorsAtLoc
-            .map((a) => a.name)
-            .join(" & ")} actively pursued their private agenda: ${primaryActor.psychology.private_agenda}`;
+      ? matchedLlmLoc.event_summary.trim() +
+        ((matchedLlmLoc as { ripple_effect?: string }).ripple_effect
+          ? ` [🌊 World Ripple: ${(matchedLlmLoc as { ripple_effect?: string }).ripple_effect}]`
+          : "")
+      : `At ${locName}, ${primaryActor.name} (${primaryActor.visual_state.garments[0] || "attire"}) moved deliberately across the chamber while pursuing their agenda (${primaryActor.psychology.private_agenda}). "${
+          primaryActor.name.includes("Quirrell")
+            ? "T-the wards around Vault 713 cannot hold forever... I m-must have the timing ready before the Headmaster suspects,"
+            : primaryActor.name.includes("Snape")
+              ? "If Quirrell thinks his nocturnal prowling goes unnoticed in my castle, he is sorely mistaken,"
+              : primaryActor.name.includes("McGonagall")
+                ? "Hagrid had better have reached that rock by now; Lily and James's daughter has waited eleven years for this letter,"
+                : primaryActor.name.includes("Griphook")
+                  ? "Double the guard along the lower cart-tracks to Vault 713—no wand-carrier passes without a goblin key,"
+                  : "Every piece on the board is moving into position tonight,"
+        }" ${primaryActor.name} murmured under their breath, setting a new precaution into motion. [🌊 World Ripple: Security and preparations at ${locName} tighten by another notch.]`;
 
     const stepNum = (primaryActor.psychology.agenda_progress_steps?.length ?? 0) + 1;
     const newStepText = `Step ${stepNum} (${timeStep.datetime}): ${offscreenEventContent}`;
@@ -1616,22 +1861,24 @@ function buildClientState(session: WorldSessionState) {
     },
   });
 
-  const initialSceneBanner = generateSvgSceneDataUrl({
-    worldName: session.world.name,
-    location: session.world.tracked_variables.micro_location,
-    datetime: session.world.tracked_variables.ingame_datetime,
-    weather: session.world.tracked_variables.weather,
-    characters: [
-      {
-        name: session.world.protagonist.name,
-        faceclaim: session.world.protagonist.faceclaim,
-        isProtagonist: true,
-      },
-      ...session.npcs
-        .filter((n) => n.location_state.is_present)
-        .map((n) => ({ name: n.name, faceclaim: n.faceclaim })),
-    ],
-  });
+  const initialSceneBanner =
+    (session as { customInitialBanner?: string }).customInitialBanner ||
+    generateSvgSceneDataUrl({
+      worldName: session.world.name,
+      location: session.world.tracked_variables.micro_location,
+      datetime: session.world.tracked_variables.ingame_datetime,
+      weather: session.world.tracked_variables.weather,
+      characters: [
+        {
+          name: session.world.protagonist.name,
+          faceclaim: session.world.protagonist.faceclaim,
+          isProtagonist: true,
+        },
+        ...session.npcs
+          .filter((n) => n.location_state.is_present)
+          .map((n) => ({ name: n.name, faceclaim: n.faceclaim })),
+      ],
+    });
 
   const characterVisualDescriptions: Record<string, string> = {
     protagonist: formatCharacterVisualLine(
@@ -2037,9 +2284,21 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/api/world/delete") {
       const body = await readBody(req);
-      const targetId = String(body.worldId ?? "");
-      sessions.delete(targetId);
-      if (activeWorldId === targetId) {
+      const targetId = String(body.worldId ?? body.worldCardId ?? "");
+      worldCardsLibrary.delete(targetId);
+      for (const [sessKey, sessVal] of Array.from(sessions.entries())) {
+        if (
+          sessKey === targetId ||
+          sessVal.sessionId === targetId ||
+          sessVal.worldCardId === targetId ||
+          sessVal.world.id === targetId
+        ) {
+          worldCardsLibrary.delete(sessVal.worldCardId);
+          worldCardsLibrary.delete(sessVal.world.id);
+          sessions.delete(sessKey);
+        }
+      }
+      if (!sessions.has(activeWorldId)) {
         activeWorldId = Array.from(sessions.keys())[0] ?? "";
       }
       saveUserStoreToDisk();
@@ -2147,11 +2406,13 @@ Read the World Description, Rules, and Opening First Message, and extract the st
                 ),
                 is_minor: npcMinor,
                 physical: {
-                  height_build: String(rawNpc.height_build || "average build"),
-                  hair: String(rawNpc.hair || "dark hair"),
-                  eyes: String(rawNpc.eyes || "brown eyes"),
-                  facial_features: "distinctive features",
-                  distinguishing_marks: "none",
+                  height_build: String(rawNpc.height_build || "tall, lean and poised build"),
+                  hair: String(rawNpc.hair || "shoulder-length wavy dark-chestnut hair"),
+                  eyes: String(rawNpc.eyes || "expressive dark-brown eyes"),
+                  facial_features: String(
+                    rawNpc.facial_features || "sharp cheekbones, expressive brow, defined jawline"
+                  ),
+                  distinguishing_marks: String(rawNpc.distinguishing_marks || "none"),
                 },
                 visual_state: {
                   garments: enforceGarmentListSpecificity(
@@ -2289,7 +2550,18 @@ Read the World Description, Rules, and Opening First Message, and extract the st
     if (req.method === "POST" && url.pathname === "/api/world/update") {
       const body = await readBody(req);
       const targetCardId = String(body.worldCardId || session.worldCardId || session.world.id);
-      const blueprintCard = worldCardsLibrary.get(targetCardId);
+      let blueprintCard = worldCardsLibrary.get(targetCardId);
+      if (!blueprintCard && worldCardsLibrary.size > 0) {
+        blueprintCard = Array.from(worldCardsLibrary.values()).find(
+          (c) => c.id === targetCardId || c.name === session.world.name
+        );
+      }
+      if (!blueprintCard && sessions.has(activeWorldId)) {
+        blueprintCard = structuredClone(session.world);
+        blueprintCard.id = targetCardId;
+        worldCardsLibrary.set(targetCardId, blueprintCard);
+      }
+
       if (typeof body.name === "string" && body.name.trim()) {
         session.world.name = body.name.trim();
         if (blueprintCard) blueprintCard.name = body.name.trim();
@@ -2306,9 +2578,17 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         session.world.first_message = body.first_message;
         if (blueprintCard) blueprintCard.first_message = body.first_message;
       }
-      if (typeof body.weather === "string") session.world.tracked_variables.weather = body.weather;
+      if (typeof body.weather === "string") {
+        session.world.tracked_variables.weather = body.weather;
+        if (blueprintCard) blueprintCard.tracked_variables.weather = body.weather;
+      }
       if (typeof body.ingame_datetime === "string") {
         session.world.tracked_variables.ingame_datetime = body.ingame_datetime;
+        if (blueprintCard) blueprintCard.tracked_variables.ingame_datetime = body.ingame_datetime;
+      }
+      if (typeof body.day_of_week === "string") {
+        session.world.tracked_variables.day_of_week = body.day_of_week;
+        if (blueprintCard) blueprintCard.tracked_variables.day_of_week = body.day_of_week;
       }
 
       if (body.protagonist && typeof body.protagonist === "object") {
@@ -2388,9 +2668,11 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       }
       if (typeof body.micro_location === "string") {
         session.world.tracked_variables.micro_location = body.micro_location;
+        if (blueprintCard) blueprintCard.tracked_variables.micro_location = body.micro_location;
       }
       if (typeof body.macro_location === "string") {
         session.world.tracked_variables.macro_location = body.macro_location;
+        if (blueprintCard) blueprintCard.tracked_variables.macro_location = body.macro_location;
       }
       if (typeof body.authorsNote === "string") {
         session.authorsNote = body.authorsNote;
@@ -2405,6 +2687,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         };
         if (typeof session.world.tracked_variables.custom.protagonist_age === "number") {
           session.world.protagonist.age = Number(session.world.tracked_variables.custom.protagonist_age);
+        }
+        if (blueprintCard) {
+          blueprintCard.tracked_variables.custom = structuredClone(session.world.tracked_variables.custom);
         }
       }
       saveUserStoreToDisk();
@@ -2582,6 +2867,170 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/lorebook/rename") {
+      const body = await readBody(req);
+      const targetId = String(body.lorebookId || activeLorebookId);
+      const newName = String(body.name || "").trim();
+      const book = lorebookLibrary.get(targetId);
+      if (!book || !newName) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Lorebook not found or empty name" }));
+        return;
+      }
+      book.name = newName;
+      if (typeof body.description === "string") book.description = body.description;
+      for (const s of sessions.values()) {
+        for (const lb of s.world.lorebooks || []) {
+          if ((lb as { id?: string }).id === targetId) lb.name = newName;
+        }
+      }
+      for (const wc of worldCardsLibrary.values()) {
+        for (const lb of wc.lorebooks || []) {
+          if ((lb as { id?: string }).id === targetId) lb.name = newName;
+        }
+      }
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    // SIMULATE OR ADD AN OFF-SCREEN LOCATION BEAT ON DEMAND (POST /api/offscreen/simulate)
+    if (req.method === "POST" && url.pathname === "/api/offscreen/simulate") {
+      const body = await readBody(req);
+      const targetLocation = String(body.location || "").trim();
+      const customActorName = String(body.npcName || "").trim();
+      const customActorFaceclaim = String(body.faceclaim || "Ralph Fiennes").trim();
+      const customAgenda = String(body.agenda || "").trim();
+
+      if (customActorName && targetLocation) {
+        const exists = session.npcs.some((n) => n.name.toLowerCase() === customActorName.toLowerCase());
+        if (!exists) {
+          const spawned: NPCCard = {
+            id: `npc_${customActorName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+            name: customActorName,
+            age: Number(body.age || 36),
+            gender: String(body.gender || "male"),
+            ethnicity: "white European",
+            faceclaim: customActorFaceclaim,
+            is_minor: false,
+            physical: {
+              height_build: "tall, lean and commanding build",
+              hair: "neatly swept dark-brown hair with silver at the temples",
+              eyes: "sharp slate-grey eyes",
+              facial_features: "high cheekbones, aquiline nose, stern jawline",
+              distinguishing_marks: "signet ring scar on right ring finger",
+            },
+            visual_state: {
+              garments: [
+                "tailored charcoal-black wool frock coat (size L, structured fit, fine worsted wool)",
+                "high-collared crisp white linen shirt with silver cravat pin (size L, fitted)",
+                "black tailored wool trousers (size L, straight fit)",
+              ],
+              accessories: ["carved dark-wood cane with silver handle"],
+              current_position: `at ${targetLocation}`,
+            },
+            psychology: {
+              bio: `Autonomous world figure operating at ${targetLocation}.`,
+              personality: "Calculating, observant, self-directed",
+              voice_and_tics: "Measured, resonant baritone",
+              likes: [],
+              dislikes: [],
+              fears: [],
+              private_agenda: customAgenda || `Advance their operations at ${targetLocation}.`,
+              agenda_progress_steps: [],
+            },
+            location_state: {
+              current_location: targetLocation,
+              is_present: false,
+              current_activity: customAgenda || `Operating at ${targetLocation}`,
+            },
+            unconsolidated_event_ids: [],
+            memories: [],
+            diary_entries: [],
+            core_memory_summary: [],
+          };
+          spawned.voice_config = resolveNpcVoiceConfig(spawned);
+          session.npcs.push(spawned);
+        }
+      }
+
+      const locNpcs = session.npcs.filter(
+        (n) =>
+          !n.location_state.is_present &&
+          (!targetLocation || n.location_state.current_location.toLowerCase() === targetLocation.toLowerCase())
+      );
+      const actors = locNpcs.length > 0 ? locNpcs : session.npcs.filter((n) => !n.location_state.is_present).slice(0, 1);
+      const activeLoc = targetLocation || actors[0]?.location_state.current_location || `${session.world.tracked_variables.macro_location} — Off-Screen Sector`;
+      const lead = actors[0];
+      const lastLocEv = [...session.events]
+        .reverse()
+        .find((e) => e.scope === "offscreen" && e.location === activeLoc);
+
+      let beatContent = `At ${activeLoc}, ${lead ? lead.name : "autonomous factions"} moved deliberately through the dimly lit space while advancing their agenda (${lead?.psychology.private_agenda || "consolidating local influence"}). "${
+        lead ? `We cannot afford any delays tonight—every detail at ${activeLoc} must be locked down before dawn,` : `Keep the perimeter secure until the signal arrives,`
+      }" ${lead ? lead.name : "the operative"} murmured, sealing a fresh dispatch. [🌊 World Ripple: Preparations at ${activeLoc} accelerate behind the scenes.]`;
+
+      if (providerSettings.useLiveLLM && providerSettings.utilityAgent.apiKey && lead) {
+        try {
+          const raw = await callLLM({
+            config: providerSettings.utilityAgent,
+            jsonMode: true,
+            messages: [
+              {
+                role: "system",
+                content: `You are the Off-Screen Location Scene Simulator Agent. Write a vivid 3-4 sentence off-screen mini-scene (70-110 words) taking place at "${activeLoc}" featuring ${actors.map((a) => a.name).join(", ")}. MUST include: (1) concrete physical action & sensory detail, (2) at least one line of spoken dialogue or muttered monologue in quotes "..." in their authentic voice/dialect, and (3) a tangible world ripple. CRITICAL: Zero omniscience of unseen protagonist scenes! Return JSON: { "event_summary": string, "ripple_effect": string }`,
+              },
+              {
+                role: "user",
+                content: JSON.stringify({
+                  location: activeLoc,
+                  ingame_datetime: session.world.tracked_variables.ingame_datetime,
+                  previous_event: lastLocEv?.content || null,
+                  actors: actors.map((a) => ({
+                    name: a.name,
+                    bio: a.psychology.bio,
+                    voice_and_tics: a.psychology.voice_and_tics,
+                    private_agenda: a.psychology.private_agenda,
+                  })),
+                }),
+              },
+            ],
+          });
+          const parsed = JSON.parse(raw || "{}");
+          if (parsed.event_summary) {
+            beatContent =
+              String(parsed.event_summary).trim() +
+              (parsed.ripple_effect ? ` [🌊 World Ripple: ${String(parsed.ripple_effect).trim()}]` : "");
+          }
+        } catch (err) {
+          console.error("Off-screen simulate error:", err);
+        }
+      }
+
+      const nextEvId = (session.events.at(-1)?.id ?? 200) + 1;
+      const newEv: WorldEvent = {
+        id: nextEvId,
+        turn_id: session.chatHistory.length,
+        branch_id: session.branchId,
+        scope: "offscreen",
+        previous_event_id: lastLocEv?.id,
+        event_type: "offscreen_location_simulation",
+        content: beatContent,
+        present_npcs: actors.map((a) => a.id),
+        location: activeLoc,
+        ingame_date: session.world.tracked_variables.ingame_datetime,
+      };
+      session.events.push(newEv);
+      for (const a of actors) {
+        a.location_state.current_activity = beatContent;
+      }
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ event: newEv, state: buildClientState(session) }));
       return;
     }
 
@@ -2864,9 +3313,13 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       });
       const newImageUrl = await generateLiveSceneImageOnTheFly(promptToRender, fallbackSvg);
       const actuallyRendered = newImageUrl !== fallbackSvg;
-      if (actuallyRendered && targetTurn) {
-        targetTurn.image_url = newImageUrl;
-        targetTurn.txt2img_prompt = promptToRender;
+      if (actuallyRendered) {
+        if (targetTurn) {
+          targetTurn.image_url = newImageUrl;
+          targetTurn.txt2img_prompt = promptToRender;
+        } else {
+          (session as { customInitialBanner?: string }).customInitialBanner = newImageUrl;
+        }
         saveUserStoreToDisk();
       }
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -2875,7 +3328,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           rendered: actuallyRendered,
           reason: actuallyRendered
             ? `Rendered via ${providerSettings.imageProviderType}`
-            : `Failed to reach ${providerSettings.imageProviderType} — check your API key or ComfyUI server in 🔌 API & Voices.`,
+            : `Failed to render via ${providerSettings.imageProviderType}${lastImageProviderError ? ` (${lastImageProviderError})` : ""} — check your API key or workflow in 🔌 API & Voices.`,
           imageUrl: newImageUrl,
           txt2imgPrompt: promptToRender,
           state: buildClientState(session),
@@ -3133,9 +3586,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       return;
     }
 
-    // GRAYDIENT AI WORKFLOW DISCOVERY ENDPOINT (POST /api/graydient/workflows)
-    if (req.method === "POST" && url.pathname === "/api/graydient/workflows") {
-      const body = await readBody(req);
+    // GRAYDIENT AI WORKFLOW DISCOVERY ENDPOINT (GET or POST /api/graydient/workflows)
+    if ((req.method === "POST" || req.method === "GET") && url.pathname === "/api/graydient/workflows") {
+      const body = req.method === "POST" ? await readBody(req) : {};
       if (
         typeof body.apiKey === "string" &&
         body.apiKey.trim() &&

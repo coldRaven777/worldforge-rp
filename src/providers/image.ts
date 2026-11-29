@@ -191,118 +191,260 @@ export const CURATED_GRAYDIENT_WORKFLOWS: GraydientWorkflowInfo[] = [
 ];
 
 /**
- * Fetches live txt2img-capable workflows from Graydient AI v3 API (`GET /api/v3/workflows/`),
- * filtering to `supports_txt2img !== false`, and merges with curated defaults if offline/no key.
+ * Fetches live txt2img-capable workflows from Graydient AI v3 JSON:API (`GET https://my.graydient.ai/api/v3/workflows/?per_page=1000`),
+ * reading `w.attributes.supports_txt2img`, `w.attributes.slug`, and `w.attributes.name`.
  */
 export async function fetchGraydientWorkflows(
   apiKey?: string
-): Promise<{ workflows: GraydientWorkflowInfo[]; source: "live_api" | "curated_catalog" }> {
+): Promise<{ workflows: GraydientWorkflowInfo[]; source: "live_api" | "curated_catalog"; error?: string }> {
   if (!apiKey || !apiKey.trim()) {
     return { workflows: CURATED_GRAYDIENT_WORKFLOWS, source: "curated_catalog" };
   }
   const endpoints = [
-    "https://app.graydient.ai/api/v3/workflows/",
-    "https://api.graydient.ai/api/v3/workflows/",
+    "https://my.graydient.ai/api/v3/workflows/?per_page=1000",
+    "https://app.graydient.ai/api/v3/workflows/?per_page=1000",
   ];
+  let lastError = "";
   for (const url of endpoints) {
     try {
       const res = await fetch(url, {
         method: "GET",
         headers: {
-          Accept: "application/json",
+          Accept: "application/vnd.api+json",
           Authorization: `Bearer ${apiKey.trim()}`,
         },
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        lastError = `HTTP ${res.status}`;
+        continue;
+      }
       const json = (await res.json()) as {
-        data?: Array<Record<string, unknown>>;
-        results?: Array<Record<string, unknown>>;
-      } | Array<Record<string, unknown>>;
-      const rawList = Array.isArray(json)
-        ? json
-        : Array.isArray(json.data)
-          ? json.data
-          : Array.isArray(json.results)
-            ? json.results
-            : [];
+        data?: Array<{
+          attributes?: Record<string, unknown>;
+          slug?: string;
+          name?: string;
+          description?: string;
+          supports_txt2img?: boolean;
+        }>;
+      };
+      const rawList = Array.isArray(json?.data) ? json.data : [];
       const parsed: GraydientWorkflowInfo[] = rawList
-        .filter((w) => w && w.supports_txt2img !== false && (w.slug || w.name))
-        .map((w) => ({
-          slug: String(w.slug || w.name),
-          name: String(w.name || w.slug),
-          description: String(w.description || "Graydient v3 txt2img workflow"),
-          supports_txt2img: true,
-        }));
+        .map((w) => {
+          const attr = (w?.attributes ?? w ?? {}) as Record<string, unknown>;
+          return {
+            slug: String(attr.slug || ""),
+            name: String(attr.name || attr.slug || ""),
+            description: String(attr.description || "Graydient v3 txt2img workflow"),
+            supports_txt2img: Boolean(attr.supports_txt2img),
+          };
+        })
+        .filter((w) => w.slug && w.supports_txt2img);
+
       if (parsed.length > 0) {
         return { workflows: parsed, source: "live_api" };
       }
-    } catch {
-      // try next endpoint
+    } catch (e) {
+      lastError = (e as Error).message;
     }
   }
-  return { workflows: CURATED_GRAYDIENT_WORKFLOWS, source: "curated_catalog" };
+  return {
+    workflows: CURATED_GRAYDIENT_WORKFLOWS,
+    source: "curated_catalog",
+    error: lastError || undefined,
+  };
+}
+
+function findNestedImages(obj: unknown): Array<{ url: string }> | null {
+  if (!obj || typeof obj !== "object") return null;
+  const rec = obj as Record<string, unknown>;
+  if (Array.isArray(rec.images) && rec.images.length > 0) {
+    return rec.images as Array<{ url: string }>;
+  }
+  for (const val of Object.values(rec)) {
+    if (val && typeof val === "object") {
+      const found = findNestedImages(val);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function findNestedError(obj: unknown): unknown {
+  if (!obj || typeof obj !== "object") return null;
+  const rec = obj as Record<string, unknown>;
+  if (rec.error_details || rec.error) return rec.error_details || rec.error;
+  for (const val of Object.values(rec)) {
+    if (val && typeof val === "object") {
+      const found = findNestedError(val);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function findNestedRenderHash(obj: unknown): string | null {
+  if (!obj || typeof obj !== "object") return null;
+  const rec = obj as Record<string, unknown>;
+  if (typeof rec.render_hash === "string" && rec.render_hash) {
+    return rec.render_hash;
+  }
+  for (const val of Object.values(rec)) {
+    if (val && typeof val === "object") {
+      const found = findNestedRenderHash(val);
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 async function generateViaGraydient(
   config: GraydientConfig,
   req: Txt2ImgRequest
 ): Promise<{ imageUrl: string; provider: "graydient" }> {
-  const baseUrl = "https://app.graydient.ai/api/v3";
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "text/event-stream, application/json",
-    Authorization: `Bearer ${config.apiKey}`,
-  };
+  const baseUrl = "https://my.graydient.ai/api/v3";
+  const key = config.apiKey.trim();
+  const slug = (config.workflowSlug || "").replace(/^\/+/, "").trim();
+  const width = Math.min(1440, Math.max(256, Number(req.width) || 1024));
+  const height = Math.min(1440, Math.max(256, Number(req.height) || 1024));
 
-  const slug = (config.workflowSlug || "flux-dev").replace(/^\/+/, "");
-  const fullPrompt = req.negativePrompt
-    ? `/${slug} ${req.positivePrompt} [negative: ${req.negativePrompt}]`
-    : `/${slug} ${req.positivePrompt}`;
+  // Graydient v3 expresses workflow, negative prompt, seed, and size directly inside the prompt string:
+  let grayPrompt: string;
+  if (req.positivePrompt.trim().startsWith("/")) {
+    grayPrompt = req.positivePrompt.trim();
+  } else if (slug) {
+    grayPrompt = `/workflow /run:${slug} ${req.positivePrompt.trim()}`;
+  } else {
+    grayPrompt = `/render ${req.positivePrompt.trim()}`;
+  }
+  if (req.negativePrompt && req.negativePrompt.trim()) {
+    grayPrompt += ` [${req.negativePrompt.trim()}]`;
+  }
+  if (typeof req.seed === "number" && Number.isFinite(req.seed) && req.seed >= 0) {
+    grayPrompt += ` /seed:${req.seed}`;
+  }
+  if (!/\/size:\d+x\d+/i.test(grayPrompt)) {
+    grayPrompt += ` /size:${width}x${height}`;
+  }
 
-  const res = await fetch(`${baseUrl}/render/`, {
+  const submitResult = await fetch(`${baseUrl}/render/`, {
     method: "POST",
-    headers,
+    headers: {
+      "Content-Type": "application/vnd.api+json",
+      Accept: "application/vnd.api+json",
+      Authorization: `Bearer ${key}`,
+    },
     body: JSON.stringify({
-      prompt: fullPrompt,
-      workflow: slug,
+      prompt: grayPrompt,
       stream: true,
+      session_id: `wf-${Date.now()}`,
     }),
   });
 
-  if (!res.ok) {
-    throw new Error(`[Graydient] HTTP ${res.status}: ${await res.text()}`);
+  if (!submitResult.ok) {
+    const errText = await submitResult.text();
+    throw new Error(`[Graydient] HTTP ${submitResult.status}: ${errText}`);
   }
 
-  const text = await res.text();
-  let renderHash: string | undefined;
+  // Hybrid SSE stream + GET /api/v3/render/{hash} poller (exact proven architecture)
+  const imageUrl = await new Promise<string>((resolveOriginal, rejectOriginal) => {
+    let settled = false;
+    let pollInterval: ReturnType<typeof setInterval> | null = null;
 
-  for (const line of text.split("\n")) {
-    if (!line.startsWith("data:")) continue;
-    try {
-      const payload = JSON.parse(line.slice(5).trim());
-      if (payload.render_hash) renderHash = payload.render_hash;
-      const mediaUrl = payload.images?.[0]?.url ?? payload.media?.[0]?.url ?? payload.url;
-      if (mediaUrl) return { imageUrl: mediaUrl, provider: "graydient" };
-    } catch {
-      // ignore partial SSE lines
-    }
-  }
-
-  if (!renderHash) {
-    throw new Error("[Graydient] Stream ended without image URL or render_hash");
-  }
-
-  // Fallback poll GET /api/v3/render/{renderHash}
-  for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    const pollRes = await fetch(`${baseUrl}/render/${renderHash}`, { headers });
-    if (!pollRes.ok) continue;
-    const pollData = (await pollRes.json()) as {
-      data?: { images?: Array<{ url: string }>; media?: Array<{ url: string }> };
+    const cleanup = () => {
+      if (pollInterval) clearInterval(pollInterval);
+      clearTimeout(timeout);
+      try {
+        (submitResult.body as unknown as { destroy?: () => void })?.destroy?.();
+      } catch {
+        // ignore
+      }
     };
-    const url = pollData.data?.images?.[0]?.url ?? pollData.data?.media?.[0]?.url;
-    if (url) return { imageUrl: url, provider: "graydient" };
-  }
 
-  throw new Error(`[Graydient] Render ${renderHash} timed out`);
+    const settleResolve = (url: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolveOriginal(url);
+    };
+
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectOriginal(err);
+    };
+
+    const timeout = setTimeout(() => {
+      settleReject(new Error("[Graydient] Render timed out after 180s"));
+    }, 180000);
+
+    const startPolling = (renderHash: string) => {
+      if (pollInterval) return;
+      pollInterval = setInterval(async () => {
+        try {
+          const statusRes = await fetch(`${baseUrl}/render/${renderHash}`, {
+            headers: {
+              Accept: "application/vnd.api+json",
+              Authorization: `Bearer ${key}`,
+            },
+          });
+          if (!statusRes.ok) return;
+          const statusData = (await statusRes.json()) as {
+            data?: { attributes?: { images?: Array<{ url: string }> } };
+            images?: Array<{ url: string }>;
+          };
+          const attributes = statusData?.data?.attributes ?? statusData ?? {};
+          const images = Array.isArray(attributes.images) ? attributes.images : [];
+          if (images.length > 0 && images[0]?.url) {
+            settleResolve(images[0].url);
+          }
+        } catch {
+          // transient poll errors are ignored until timeout
+        }
+      }, 4000);
+    };
+
+    const handleEvent = (msg: unknown) => {
+      const images = findNestedImages(msg);
+      if (images && images[0]?.url) {
+        settleResolve(images[0].url);
+        return;
+      }
+      const err = findNestedError(msg);
+      if (err) {
+        settleReject(new Error(typeof err === "string" ? err : JSON.stringify(err)));
+        return;
+      }
+      const hash = findNestedRenderHash(msg);
+      if (hash) {
+        startPolling(hash);
+      }
+    };
+
+    (async () => {
+      if (!submitResult.body) return;
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for await (const chunk of submitResult.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+          try {
+            handleEvent(JSON.parse(payload));
+          } catch {
+            // ignore partial JSON
+          }
+        }
+      }
+    })().catch((e) => {
+      if (!pollInterval) settleReject(e instanceof Error ? e : new Error(String(e)));
+    });
+  });
+
+  return { imageUrl, provider: "graydient" };
 }
