@@ -285,6 +285,32 @@ Every time a specific NPC accumulates **2 unconsolidated events** in their prese
 ```
 > **Edge-Case Safeguard (Scene Exit Flush):** If an NPC has `1` unconsolidated event and **leaves the scene** (transitions from `present -> offscreen`) for 3+ turns, a flush option can either hold that 1 event until their next off-screen/on-screen event pairs with it, or flush on major Montage time-skips so memories never get stranded across a 10-day skip.
 
+### 3.4 Autonomous Off-Screen NPC Life & Personal Diaries (`NPCDiaryEntry`)
+NPCs do **not** freeze when the protagonist leaves the room:
+1. **Off-Screen World Events (`scope: "offscreen"`):**
+   - Whenever in-game time advances ($\ge 30$ mins or across day periods/Montage skips), the **Off-Screen Simulator Agent** advances off-screen NPCs along their `schedule` and `private_agenda`.
+   - Crucially, off-screen interactions emit real `WorldEvent` objects (`scope: "offscreen"`, `present_npcs: ["npc_kateryna_korolova", "npc_alex_korolov"]` — without the protagonist).
+   - Because the **2-Event Memory Engine** keys off `present_npcs`, **off-screen NPCs form 1st-person memories of their own background lives** every 2 off-screen events! When the player meets them later, they genuinely remember what they did all afternoon while the player was elsewhere.
+2. **Per-NPC Private Diaries (`NPCDiaryEntry`):**
+   - At the **end of each in-game day** (or after a high-importance emotional milestone), active NPCs write an unfiltered **1st-person Diary Entry** synthesizing *both* their on-screen interactions with the protagonist and their off-screen personal life that day, evolving their `private_agenda` for tomorrow:
+```json
+{
+  "id": 901,
+  "npc_id": "npc_kateryna_korolova",
+  "ingame_date": "21-12-2010, 23:15",
+  "mood": "Anxious but quietly hopeful",
+  "title": "The Garage by the Ferry Terminal",
+  "content": "I still don't know if I'm crazy for trusting this physicist from Barreiro, but his garage was quiet and he didn't shout once... After I left his lab, I picked Alex up from school and we stayed at the Municipal Library until closing so we wouldn't have to hear Maxim slamming the kitchen cabinets...",
+  "updated_private_agenda": "Bring the compiled Python solver to Miguel's garage tomorrow afternoon.",
+  "tags": ["the borges", "Alex", "Maxim", "Kerr equations", "diary"]
+}
+```
+3. **Production Scalability Safeguards (5,000+ Turns Ready):**
+   - **Merged Single-Pass Pre-Turn Director (`prompts/agents/pre-turn-director.md`):** Combines Input Pass 1 & 2 into one ~600ms JSON call so prose streaming starts with minimal latency.
+   - **Two-Tier NPC Memory (Episodic + Core Rollup):** Every 2 events create a Tier-2 Episodic Memory; every **10 episodic memories** automatically compress into a permanent Tier-1 `core_memory_summary` bullet on the NPC card so prompt injection stays under ~350 tokens forever.
+   - **Turn-Indexed Immutable Snapshots (`src/engine/snapshot-store.ts`):** Every turn saves a `TurnSnapshot(turn_id, branch_id)`. Swiping, regenerating, editing, or branching a `worldline_z` deterministically rolls back variables, outfits, events, memories, and diary entries.
+   - **Deterministic Kill-Switch Validators (`src/engine/validators.ts`):** Code-level enforcement of mandatory real-actor Faceclaims (`(younger)` for minors), explicit garment/accessory colour words, and valid qualitative Needs Ladder rungs.
+
 ---
 
 ## 4. Multi-Agent Pipeline (Input & Output Passes)

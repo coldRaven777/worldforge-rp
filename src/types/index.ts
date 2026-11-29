@@ -1,10 +1,16 @@
 export type TimeMode = "live" | "montage";
 
-export type HungerRung = "Sated" | "Full" | "Peckish" | "Hungry" | "Ravenous" | "Starving";
-export type EnergyRung = "Rested" | "OK" | "Tired" | "Weary" | "Collapsing";
-export type HygieneRung = "Fresh" | "Clean" | "OK" | "Sweaty" | "Filthy";
-export type BladderRung = "Fine" | "Need" | "Urgent" | "Emergency";
-export type ArousalRung = "Unaroused" | "Curious" | "Receptive" | "Aching";
+export const HUNGER_RUNGS = ["Sated", "Full", "Peckish", "Hungry", "Ravenous", "Starving"] as const;
+export const ENERGY_RUNGS = ["Rested", "OK", "Tired", "Weary", "Collapsing"] as const;
+export const HYGIENE_RUNGS = ["Fresh", "Clean", "OK", "Sweaty", "Filthy"] as const;
+export const BLADDER_RUNGS = ["Fine", "Need", "Urgent", "Emergency"] as const;
+export const AROUSAL_RUNGS = ["Unaroused", "Curious", "Receptive", "Aching"] as const;
+
+export type HungerRung = (typeof HUNGER_RUNGS)[number];
+export type EnergyRung = (typeof ENERGY_RUNGS)[number];
+export type HygieneRung = (typeof HYGIENE_RUNGS)[number];
+export type BladderRung = (typeof BLADDER_RUNGS)[number];
+export type ArousalRung = (typeof AROUSAL_RUNGS)[number];
 export type HealthRung = "Healthy" | "Sore" | string; // e.g., "Injured/Ill (sprained ankle)" | "Critical"
 
 export interface VitalsLadders {
@@ -18,7 +24,10 @@ export interface VitalsLadders {
 
 export interface WorldEvent {
   id: number;
-  turn_number?: number;
+  turn_id: number;
+  branch_id: string;
+  /** "onscreen" = witnessed by protagonist; "offscreen" = autonomous background NPC life */
+  scope: "onscreen" | "offscreen";
   event_type: string;
   content: string;
   present_npcs: string[];
@@ -28,10 +37,29 @@ export interface WorldEvent {
 
 export interface NPCMemory {
   id: number;
-  npc_id?: string;
-  source_event_ids?: number[];
+  npc_id: string;
+  created_at_turn_id: number;
+  branch_id: string;
+  source_event_ids: number[];
   content: string;
   datetime: string;
+  tags: string[];
+  importance?: number;
+  consolidated_into_core?: boolean;
+}
+
+export interface NPCDiaryEntry {
+  id: number;
+  npc_id: string;
+  created_at_turn_id: number;
+  branch_id: string;
+  ingame_date: string;
+  mood: string;
+  title: string;
+  /** Multi-paragraph intimate 1st-person diary entry covering both on-screen & off-screen life */
+  content: string;
+  /** Optional secret truth/ambition shift resulting from their day */
+  updated_private_agenda?: string;
   tags: string[];
 }
 
@@ -71,9 +99,16 @@ export interface NPCCard {
     current_location: string;
     is_present: boolean;
     current_activity: string;
+    schedule?: Record<string, string>;
   };
+  /** Tier-1 compressed long-term memory summary (auto-rolled up every 10 episodic memories) */
+  core_memory_summary?: string[];
+  /** Pending event IDs (0 or 1; triggers synthesis at 2 — includes both onscreen & offscreen events!) */
   unconsolidated_event_ids: number[];
+  /** Tier-2 episodic 1st-person memories (generated every 2 events) */
   memories: NPCMemory[];
+  /** Long-form 1st-person Diary Entries written at end-of-day or after major personal milestones */
+  diary_entries?: NPCDiaryEntry[];
 }
 
 export interface ProtagonistSheet {
@@ -127,11 +162,24 @@ export interface WorldCard {
 }
 
 export interface ChatTurn {
-  turn_number: number;
+  turn_id: number;
+  branch_id: string;
+  swipe_index: number;
   user_input: string;
   assistant_prose: string;
   npc_thoughts?: string[];
   offscreen_beats?: string[];
   image_url?: string;
   txt2img_prompt?: string;
+}
+
+export interface TurnSnapshot {
+  turn_id: number;
+  branch_id: string;
+  timestamp: number;
+  protagonist: ProtagonistSheet;
+  tracked_variables: TrackedVariables;
+  npcs: NPCCard[];
+  macro_story_summary?: string;
+  active_threads_ledger?: string[];
 }

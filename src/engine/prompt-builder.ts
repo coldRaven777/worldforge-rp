@@ -97,18 +97,27 @@ export function buildPromptStack(params: {
         }`
       : "";
 
-  // [4] PRESENT NPCs INJECTION (Bio + Segregated Private Memories)
+  // [4] PRESENT NPCs INJECTION (Bio + Core Rollups + Latest Diary Reflection + Segregated Memories)
   const slot4PresentNpcs = presentNpcs.length
     ? `# 👥 Present NPCs in Scene (Segregated Knowledge Firewall)\n` +
       presentNpcs
         .map((npc) => {
+          const coreRollup = npc.core_memory_summary?.length
+            ? `- **Core Relationship & History Summary**:\n` +
+              npc.core_memory_summary.map((c) => `  * ${c}`).join("\n") +
+              "\n"
+            : "";
+          const latestDiary = npc.diary_entries?.at(-1);
+          const diaryBlock = latestDiary
+            ? `- **Latest Personal Diary Reflection (${latestDiary.ingame_date} — Mood: ${latestDiary.mood})**: "${latestDiary.content}"\n`
+            : "";
           const memories = selectRelevantNpcMemories(npc, memoryQueryTags);
           const memBlock = memories.length
             ? memories
                 .map((m) => `  - [${m.datetime}] "${m.content}" (tags: ${m.tags.join(", ")})`)
                 .join("\n")
-            : "  - (No prior private memories recorded with the protagonist yet.)";
-          return `### ${npc.name} (${npc.age}, face: ${npc.faceclaim})\n- **Bio & Personality**: ${npc.psychology.bio} ${npc.psychology.personality}\n- **Voice & Tics**: ${npc.psychology.voice_and_tics}\n- **Private Agenda**: ${npc.psychology.private_agenda}\n- **Private Segregated Memories (ONLY what ${npc.name} personally remembers)**:\n${memBlock}`;
+            : "  - (No prior private memories recorded yet.)";
+          return `### ${npc.name} (${npc.age}, face: ${npc.faceclaim})\n- **Bio & Personality**: ${npc.psychology.bio} ${npc.psychology.personality}\n- **Voice & Tics**: ${npc.psychology.voice_and_tics}\n- **Private Agenda**: ${npc.psychology.private_agenda}\n${coreRollup}${diaryBlock}- **Private Segregated Memories (Both On-Screen & Off-Screen life — ONLY what ${npc.name} personally experienced)**:\n${memBlock}`;
         })
         .join("\n\n")
     : "# 👥 Present NPCs in Scene\n- None (Protagonist is currently alone).";
