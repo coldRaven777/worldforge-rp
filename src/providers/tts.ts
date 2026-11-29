@@ -8,6 +8,48 @@ export const DEFAULT_VOICE_PRESETS: Array<{
   accent: string;
 }> = [
   {
+    id: "piper_en_US-lessac-high",
+    label: "Piper TTS — Lessac High (Warm Narrator / Natural Cadence)",
+    provider: "piper",
+    gender: "female",
+    accent: "Neutral",
+  },
+  {
+    id: "piper_en_GB-alba-medium",
+    label: "Piper TTS — Alba Medium (Crisp British Female)",
+    provider: "piper",
+    gender: "female",
+    accent: "British",
+  },
+  {
+    id: "piper_pt_PT-tugao-medium",
+    label: "Piper TTS — Tugão Medium (Portuguese Male — Barreiro)",
+    provider: "piper",
+    gender: "male",
+    accent: "Portuguese",
+  },
+  {
+    id: "inworld_ashley",
+    label: "Inworld AI — Ashley (Expressive Young Female)",
+    provider: "inworld",
+    gender: "female",
+    accent: "Expressive",
+  },
+  {
+    id: "inworld_marcus",
+    label: "Inworld AI — Marcus (Deep Cinematic Narrator)",
+    provider: "inworld",
+    gender: "male",
+    accent: "Cinematic",
+  },
+  {
+    id: "inworld_elena",
+    label: "Inworld AI — Elena (Guarded Eastern European)",
+    provider: "inworld",
+    gender: "female",
+    accent: "Eastern European",
+  },
+  {
     id: "en-GB-SoniaNeural",
     label: "Sonia (British Female — Crisp Aristocratic)",
     provider: "edge",

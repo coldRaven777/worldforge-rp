@@ -94,7 +94,7 @@ export interface NPCDiaryEntry {
   tags: string[];
 }
 
-export type TTSProviderType = "browser" | "openai" | "elevenlabs" | "kokoro" | "edge";
+export type TTSProviderType = "piper" | "inworld" | "elevenlabs" | "openai" | "kokoro" | "edge" | "browser";
 
 export interface NPCVoiceConfig {
   enabled: boolean;

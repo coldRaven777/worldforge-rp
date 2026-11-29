@@ -1,5 +1,10 @@
 let appState = null;
-let activeRightTab = "npcs";
+let currentView = "dashboard"; // Starts on Dashboard (NEVER forces an unrequested running game)
+let activeDrawerTab = "visuals";
+let autoReadTts = true;
+let defaultTtsEngine = "piper"; // "piper" | "inworld"
+let isSpeakingNow = false;
+let vnUiHidden = false;
 
 async function api(path, method = "GET", body = null) {
   const opts = { method, headers: { "Content-Type": "application/json" } };
@@ -13,317 +18,582 @@ async function api(path, method = "GET", body = null) {
 }
 
 function setStatus(msg) {
-  const el = document.getElementById("statusToast");
+  const el = document.getElementById("globalStatusPill");
   if (el) el.textContent = msg;
 }
 
-function speakTextWithVoiceConfig(text, voiceConfig, npcName = "Narrator") {
-  const cfg = voiceConfig || { provider: "browser", voice_id: "default", pitch: 1.0, speed: 1.0 };
+function speakTextWithVoiceConfig(text, voiceConfig, speakerName = "Narrator") {
+  if (!text) return;
+  const cfg = voiceConfig || {
+    provider: defaultTtsEngine,
+    voice_id: defaultTtsEngine === "piper" ? "piper_en_US-lessac-high" : "inworld_marcus",
+    pitch: 1.0,
+    speed: 1.0,
+  };
+  isSpeakingNow = true;
   setStatus(
-    `🔊 Speaking (${npcName}) via [${cfg.provider.toUpperCase()} · voice="${cfg.voice_id}" · pitch=${cfg.pitch} · speed=${cfg.speed}]`
+    `🔊 ${speakerName} · [${(cfg.provider || defaultTtsEngine).toUpperCase()} · ${cfg.voice_id}]`
   );
+  const waveEl = document.getElementById("vnTtsWave");
+  if (waveEl) waveEl.style.display = "inline-flex";
+
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
       utter.pitch = Number(cfg.pitch || 1.0);
       utter.rate = Number(cfg.speed || 1.0);
+      utter.onend = () => {
+        isSpeakingNow = false;
+        if (waveEl) waveEl.style.display = "none";
+      };
       window.speechSynthesis.speak(utter);
     } catch {
-      // ignore headless browser speech constraints
+      isSpeakingNow = false;
     }
   }
+}
+
+function switchView(viewName) {
+  currentView = viewName;
+  document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-nav") === viewName);
+  });
+  renderAll();
+}
+
+function openInspectorDrawer(tabName = null) {
+  if (tabName) {
+    activeDrawerTab = tabName;
+    document.querySelectorAll(".drawer-tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-dtab") === tabName);
+    });
+  }
+  document.getElementById("inspectorDrawer").classList.add("open");
+  renderInspectorDrawer();
+}
+
+function closeInspectorDrawer() {
+  document.getElementById("inspectorDrawer").classList.remove("open");
 }
 
 function renderAll() {
   if (!appState) return;
-  const { world, npcs, events, chatHistory, availableWorlds, compiledPromptPreview } = appState;
-  const v = world.tracked_variables;
 
-  // 1. Top HUD
-  const worldSel = document.getElementById("worldSelect");
-  worldSel.innerHTML = availableWorlds
-    .map(
-      (w) =>
-        `<option value="${w.id}" ${w.id === appState.activeWorldId ? "selected" : ""}>${w.name}</option>`
-    )
-    .join("");
-
-  document.getElementById("hudClockDisplay").textContent = `🕛 ${v.ingame_datetime} (${v.day_of_week})`;
-  document.getElementById("hudLocationDisplay").textContent = `📍 ${v.micro_location}, ${v.macro_location}`;
-
-  const vitalsStrip = document.getElementById("vitalsStrip");
-  vitalsStrip.innerHTML = [
-    ["🍽️ Hunger", v.vitals.hunger],
-    ["⚡ Energy", v.vitals.energy],
-    ["🧼 Hygiene", v.vitals.hygiene],
-    ["🚻 Bladder", v.vitals.bladder_bowel],
-    ["🔥 Arousal", v.vitals.arousal],
-    ["❤️ Health", v.vitals.health],
-  ]
-    .map(([k, val]) => `<span class="vital-pill">${k}: <strong>${val}</strong></span>`)
-    .join("");
-
-  // 2. Left Sidebar
-  document.getElementById("protFaceclaimBadge").textContent = `🎭 ${world.protagonist.faceclaim}`;
-  document.getElementById("protagonistSummary").innerHTML = `
-    <div><strong>${world.protagonist.name}</strong> ("${world.protagonist.pov_anchor}") · Age ${world.protagonist.age}</div>
-    <div>${world.protagonist.height_build}, ${world.protagonist.hair}, ${world.protagonist.eyes}</div>
-  `;
-  document.getElementById("protagonistGarmentsList").innerHTML = [
-    ...world.protagonist.garments.map((g) => `<div class="small-muted">👕 ${g}</div>`),
-    ...world.protagonist.accessories.map((a) => `<div class="small-muted">🕶️ ${a}</div>`),
-  ].join("");
-
-  document.getElementById("inputMicroLocation").value = v.micro_location;
-  document.getElementById("selVitalHunger").value = v.vitals.hunger;
-  document.getElementById("selVitalEnergy").value = v.vitals.energy;
-  document.getElementById("selVitalHygiene").value = v.vitals.hygiene;
-  document.getElementById("selVitalBladder").value = v.vitals.bladder_bowel;
-  document.getElementById("customVarsBox").textContent = JSON.stringify(v.custom, null, 2);
-  document.getElementById("textareaAuthorsNote").value = appState.authorsNote || "";
-
-  const books = world.lorebooks || [];
-  const totalEntries = books.reduce((acc, b) => acc + Object.keys(b.entries || {}).length, 0);
-  const activeCount = (compiledPromptPreview?.activatedLorebookEntries || []).length;
-  document.getElementById("leftLorebookSummary").innerHTML = `
-    <div><strong>${books.length}</strong> Book(s) Attached · <strong>${totalEntries}</strong> Entries</div>
-    <div style="color:var(--accent);margin-top:2px;">⚡ <strong>${activeCount}</strong> entry(s) active in current scan window</div>
-  `;
-
-  // 3. Center Stage: 3D Scene Render & Chat Stream
-  const latestTurn = chatHistory.at(-1);
-  const presentNpcs = npcs.filter((n) => n.location_state.is_present);
-  const fallbackImg = latestTurn?.image_url || "";
-  if (fallbackImg) {
-    document.getElementById("sceneRenderImg").src = fallbackImg;
-  } else {
-    // Render initial scene banner via SVG data URI
-    const initSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="320" viewBox="0 0 960 320">
-      <rect width="960" height="320" fill="#0c1814"/>
-      <text x="45" y="65" fill="#10b981" font-family="sans-serif" font-size="14" font-weight="bold">🌍 ${world.name}</text>
-      <text x="45" y="100" fill="#ecfdf5" font-family="sans-serif" font-size="18" font-weight="bold">📍 ${v.micro_location} · 🕛 ${v.ingame_datetime}</text>
-      <text x="45" y="140" fill="#94a3b8" font-family="sans-serif" font-size="13">🎭 Protagonist: ${world.protagonist.name} (face: ${world.protagonist.faceclaim}) | Present NPCs: ${
-        presentNpcs.map((n) => `${n.name} (face: ${n.faceclaim})`).join(", ") || "None (Solo Scene)"
-      }</text>
-    </svg>`;
-    document.getElementById("sceneRenderImg").src = `data:image/svg+xml;utf8,${encodeURIComponent(initSvg)}`;
+  // Show/hide the "▶ Active Roleplay" button in the top navbar if any campaign has started
+  const anyStarted = (appState.availableWorlds || []).some((w) => w.hasStarted);
+  const navBtnVn = document.getElementById("navBtnVnStage");
+  if (navBtnVn) {
+    navBtnVn.style.display = anyStarted || currentView === "vn" ? "inline-flex" : "none";
+    navBtnVn.textContent = `▶ ${appState.world.name.slice(0, 24)}`;
   }
 
-  document.getElementById("visualLockPreviewBox").textContent =
-    latestTurn?.txt2img_prompt ||
-    compiledPromptPreview?.postHistoryContext ||
-    "Visual Lock ready.";
+  const vp = document.getElementById("mainViewport");
+  if (currentView === "dashboard") {
+    renderDashboardView(vp);
+  } else if (currentView === "vn") {
+    renderVisualNovelView(vp);
+  } else if (currentView === "worlds") {
+    renderWorldCardsManagerView(vp);
+  } else if (currentView === "lorebooks") {
+    renderLorebooksManagerView(vp);
+  } else if (currentView === "agents") {
+    renderAgentManagerView(vp);
+  } else if (currentView === "connections") {
+    renderConnectionsView(vp);
+  } else if (currentView === "settings") {
+    renderSettingsView(vp);
+  }
 
-  const streamEl = document.getElementById("chatStreamContainer");
-  const firstMsgHtml = `
-    <div class="turn-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="badge">🌍 Opening World Card Scene (Turn #0)</span>
-        <span class="small-muted">${world.name}</span>
+  renderInspectorDrawer();
+}
+
+// ============================================================================
+// VIEW 1: MAIN DASHBOARD (Ongoing Roleplays & World Card Library)
+// ============================================================================
+function renderDashboardView(vp) {
+  const worlds = appState.availableWorlds || [];
+  const ongoing = worlds.filter((w) => w.hasStarted);
+
+  vp.innerHTML = `
+    <div class="dashboard-wrap">
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">WorldForge Dashboard</h1>
+          <p class="dash-subtitle">World-Card roleplay engine with autonomous NPCs, segregated 2-event memories, and full-screen Visual Novel presentation.</p>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button id="dashBtnCreateWorld" class="btn-emerald">+ Create New World Card</button>
+          <button id="dashBtnAgentMgr">🤖 Agent Manager</button>
+        </div>
       </div>
-      <div class="turn-prose">${world.first_message}</div>
+
+      <!-- SECTION 1: ONGOING ROLEPLAYS -->
+      <section>
+        <div class="section-heading">
+          <span>▶ Ongoing Roleplays (${ongoing.length})</span>
+          <span style="font-size:11px;text-transform:none;color:var(--text-dim);">Campaigns with active state snapshots</span>
+        </div>
+        ${
+          ongoing.length
+            ? `<div class="grid-cards">
+                ${ongoing
+                  .map(
+                    (w) => `
+                  <div class="world-card-tile" style="border-color:rgba(16,185,129,0.35);">
+                    <div style="display:flex;flex-direction:column;gap:8px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <span class="pill-tag emerald">● Active Campaign · Turn #${w.turnCount}</span>
+                        <span class="small-muted">🕛 ${w.ingameDatetime}</span>
+                      </div>
+                      <div class="tile-title">${w.name}</div>
+                      <div class="small-muted">📍 ${w.location}</div>
+                      <div class="tile-meta" style="margin-top:4px;">
+                        <span class="pill-tag">Protagonist: ${w.protagonistName} (${w.protagonistFaceclaim})</span>
+                        <span class="pill-tag">${w.npcCount} NPCs</span>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:8px;">
+                      <button class="btn-emerald btn-resume-world" data-world-id="${w.id}" style="flex:1;justify-content:center;">▶ Resume Roleplay</button>
+                      <button class="btn-reset-world" data-world-id="${w.id}" title="Reset campaign back to Turn #0">↺ Reset</button>
+                    </div>
+                  </div>`
+                  )
+                  .join("")}
+              </div>`
+            : `<div class="panel-card" style="align-items:center;text-align:center;padding:28px;">
+                <div style="font-size:15px;font-weight:500;color:var(--text-secondary);">No active roleplay sessions running</div>
+                <div class="small-muted" style="max-width:520px;">Choose any World Card from the library below to launch a new Visual Novel roleplay session, or create a custom World Card from scratch.</div>
+              </div>`
+        }
+      </section>
+
+      <!-- SECTION 2: WORLD CARD LIBRARY -->
+      <section>
+        <div class="section-heading">
+          <span>🌍 World Card Library (${worlds.length})</span>
+          <button id="dashBtnManageWorlds" style="font-size:11px;padding:4px 10px;">Open World Card Manager →</button>
+        </div>
+        <div class="grid-cards">
+          ${worlds
+            .map(
+              (w) => `
+            <div class="world-card-tile">
+              <div style="display:flex;flex-direction:column;gap:10px;">
+                <div class="tile-title">${w.name}</div>
+                <div class="tile-desc">${w.description}</div>
+                <div class="tile-meta">
+                  <span class="pill-tag emerald">🎭 ${w.protagonistName} (${w.protagonistFaceclaim})</span>
+                  <span class="pill-tag">👥 ${w.npcCount} Seed NPCs</span>
+                  <span class="pill-tag">📖 ${w.lorebookCount} Lorebook(s)</span>
+                  <span class="pill-tag">🕛 ${w.ingameDatetime}</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn-emerald btn-start-world" data-world-id="${w.id}" style="flex:1;justify-content:center;">▶ Start New Roleplay</button>
+                <button class="btn-edit-world" data-world-id="${w.id}">Edit Card</button>
+              </div>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </section>
     </div>
   `;
 
-  const turnsHtml = chatHistory
-    .map(
-      (t) => `
-      <div class="turn-card" data-turn-id="${t.turn_id}">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="badge">💬 Turn #${t.turn_id} (Branch: ${t.branch_id})</span>
-          <div style="display:flex;gap:6px;">
-            <button class="btn-speak-turn" data-turn-id="${t.turn_id}">🔊 Speak</button>
-            <button class="btn-rollback-turn" data-target-turn="${t.turn_id - 1}" title="Rollback state, outfits, events & memories to before this turn">↩️ Rollback Before Turn #${t.turn_id}</button>
-          </div>
-        </div>
-        <div class="turn-user"><strong>Player:</strong> ${t.user_input}</div>
-        <div class="turn-prose">${t.assistant_prose}</div>
-        ${
-          t.npc_thoughts?.length
-            ? `<details class="sub-drawer"><summary>💭 Present NPC Private Thoughts (${t.npc_thoughts.length}) — Firewall Protected</summary><div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">${t.npc_thoughts
-                .map((th) => `<div class="small-muted">${th}</div>`)
-                .join("")}</div></details>`
-            : ""
-        }
-        ${
-          t.offscreen_beats?.length
-            ? `<details class="sub-drawer" open><summary>📡 Sequential Causal Off-Screen Simulation (${t.offscreen_beats.length})</summary><div style="margin-top:6px;display:flex;flex-direction:column;gap:4px;">${t.offscreen_beats
-                .map((b) => `<div class="small-muted">${b}</div>`)
-                .join("")}</div></details>`
-            : ""
-        }
-      </div>
-    `
-    )
-    .join("");
+  document.getElementById("dashBtnCreateWorld").addEventListener("click", () => switchView("worlds"));
+  document.getElementById("dashBtnManageWorlds").addEventListener("click", () => switchView("worlds"));
+  document.getElementById("dashBtnAgentMgr").addEventListener("click", () => switchView("agents"));
 
-  streamEl.innerHTML = firstMsgHtml + turnsHtml;
-
-  // Bind speak & rollback buttons
-  streamEl.querySelectorAll(".btn-speak-turn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tid = Number(btn.getAttribute("data-turn-id"));
-      const turn = chatHistory.find((x) => x.turn_id === tid);
-      const leadNpc = presentNpcs[0];
-      if (turn) {
-        speakTextWithVoiceConfig(
-          turn.assistant_prose,
-          leadNpc?.voice_config,
-          leadNpc?.name || "Narrator"
-        );
+  vp.querySelectorAll(".btn-start-world").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const worldId = btn.getAttribute("data-world-id");
+      appState = await api("/api/world/switch", "POST", { worldId, startCampaign: true });
+      switchView("vn");
+      if (autoReadTts) {
+        speakTextWithVoiceConfig(appState.world.first_message, null, "Narrator");
       }
     });
   });
 
-  streamEl.querySelectorAll(".btn-rollback-turn").forEach((btn) => {
+  vp.querySelectorAll(".btn-resume-world").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const targetTurnId = Number(btn.getAttribute("data-target-turn"));
-      appState = await api("/api/turn/rollback", "POST", { targetTurnId });
-      setStatus(`↩️ Rolled back world state, outfits, events & memories to Turn #${targetTurnId}`);
+      const worldId = btn.getAttribute("data-world-id");
+      appState = await api("/api/world/switch", "POST", { worldId, startCampaign: true });
+      switchView("vn");
+    });
+  });
+
+  vp.querySelectorAll(".btn-reset-world").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const worldId = btn.getAttribute("data-world-id");
+      appState = await api("/api/world/switch", "POST", { worldId, resetCampaign: true });
+      setStatus("↺ Campaign reset to Turn #0");
       renderAll();
     });
   });
 
-  // 4. Right Inspector
-  renderRightInspector();
-  renderModals();
+  vp.querySelectorAll(".btn-edit-world").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const worldId = btn.getAttribute("data-world-id");
+      appState = await api("/api/world/switch", "POST", { worldId });
+      switchView("worlds");
+    });
+  });
 }
 
-function renderRightInspector() {
-  const container = document.getElementById("rightTabContent");
-  const { npcs, events, compiledPromptPreview, voicePresets } = appState;
+// ============================================================================
+// VIEW 2: FULL-SCREEN VISUAL NOVEL STAGE
+// ============================================================================
+function renderVisualNovelView(vp) {
+  const { world, npcs, chatHistory, initialSceneBanner } = appState;
+  const v = world.tracked_variables;
+  const latestTurn = chatHistory.at(-1);
+  const presentNpcs = npcs.filter((n) => n.location_state.is_present);
 
-  if (activeRightTab === "npcs") {
-    container.innerHTML = `
+  const bgImage = latestTurn?.image_url || initialSceneBanner || "";
+  const activeProse = latestTurn ? latestTurn.assistant_prose : world.first_message;
+  const activeSpeaker = latestTurn
+    ? presentNpcs.length
+      ? `${world.name} · ${presentNpcs.map((n) => n.name).join(", ")}`
+      : `${world.name} · Narrator`
+    : `${world.name} · Opening Scene`;
+
+  vp.innerHTML = `
+    <div class="vn-stage ${vnUiHidden ? "ui-hidden" : ""}" id="vnStageRoot">
+      <!-- FULL-SCREEN GENERATED SCENE IMAGE -->
+      <img class="vn-backdrop-img" id="vnSceneImg" src="${bgImage}" alt="Full-screen scene render" />
+
+      <!-- FLOATING TOP HUD -->
+      <div class="vn-top-hud">
+        <div class="vn-hud-pill vn-hud-left">
+          <span style="font-size:12.5px;font-weight:600;color:var(--accent-hover);">🕛 ${v.ingame_datetime} (${v.day_of_week})</span>
+          <span style="font-size:12.5px;color:var(--text-primary);">📍 ${v.micro_location}</span>
+          <div class="vn-vitals-compact" title="Qualitative Needs Ladders (Click Inspector to edit)">
+            <span>🍽️ ${v.vitals.hunger}</span>
+            <span>⚡ ${v.vitals.energy}</span>
+            <span>🧼 ${v.vitals.hygiene}</span>
+            <span>🚻 ${v.vitals.bladder_bowel}</span>
+            <span>❤️ ${v.vitals.health}</span>
+          </div>
+          <div style="display:flex;gap:4px;border-left:1px solid var(--border-std);padding-left:10px;">
+            <button class="btn-vn-time" data-minutes="15" data-label="+15m" style="padding:4px 8px;font-size:11.5px;">⏩ +15m</button>
+            <button class="btn-vn-time" data-minutes="60" data-label="+1h" style="padding:4px 8px;font-size:11.5px;">⏩ +1h</button>
+            <button class="btn-vn-time" data-minutes="240" data-label="+4h Evening" style="padding:4px 8px;font-size:11.5px;">🌆 +4h</button>
+            <button class="btn-vn-time" data-minutes="540" data-label="Next Day (Diaries)" style="padding:4px 8px;font-size:11.5px;">🌙 Next Day</button>
+          </div>
+        </div>
+
+        <div class="vn-hud-pill">
+          <button id="btnVnSpeakNow" style="padding:5px 10px;font-size:12px;" title="Read current scene aloud via Piper / Inworld TTS">
+            🔊 Read Aloud (${defaultTtsEngine.toUpperCase()})
+          </button>
+          <button id="btnVnBacklog" style="padding:5px 10px;font-size:12px;">
+            💬 History (${chatHistory.length})
+          </button>
+          <button id="btnVnInspector" class="btn-emerald" style="padding:5px 11px;font-size:12px;">
+            🗂️ World &amp; NPC Inspector
+          </button>
+          <button id="btnVnToggleUi" style="padding:5px 9px;font-size:12px;" title="Hide/Show UI to view full-screen artwork">
+            ${vnUiHidden ? "👁️ Show UI" : "👁️"}
+          </button>
+        </div>
+      </div>
+
+      <!-- COMPACT BOTTOM VISUAL NOVEL TEXTBOX + ACTION INPUT -->
+      <div class="vn-bottom-wrap">
+        <div class="vn-dialogue-box">
+          <div class="vn-speaker-bar">
+            <div class="vn-speaker-name">
+              <span>${activeSpeaker}</span>
+              <span class="tts-wave" id="vnTtsWave" style="display:${isSpeakingNow ? "inline-flex" : "none"};">
+                <span></span><span></span><span></span>
+              </span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${
+                latestTurn
+                  ? `<span class="pill-tag">Turn #${latestTurn.turn_id}</span>
+                     <button id="btnVnUndoLast" style="padding:3px 8px;font-size:11px;" title="Swipe / Rollback before this turn">↩️ Undo Turn</button>`
+                  : `<span class="pill-tag emerald">Opening Scene</span>`
+              }
+            </div>
+          </div>
+
+          <div class="vn-prose-viewport" id="vnProseBox">${activeProse}</div>
+
+          <div class="vn-input-row">
+            <input id="vnActionInput" type="text" placeholder="What do you do? (Type your action or multi-beat command and press Enter)..." autocomplete="off" />
+            <button id="btnVnSendAction" class="btn-emerald" style="padding:9px 18px;">Send ⏎</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Bind VN Stage controls
+  const submitVnAction = async () => {
+    const inputEl = document.getElementById("vnActionInput");
+    const text = inputEl.value.trim();
+    if (!text) return;
+    inputEl.value = "";
+    setStatus("⏳ Simulating world, NPCs, 3D visual lock & memories...");
+    const resp = await api("/api/turn", "POST", { userInput: text });
+    appState = resp.state;
+    renderAll();
+
+    // Auto-read aloud using Piper / Inworld or Present NPC's individual voice override!
+    if (autoReadTts) {
+      const leadNpc = appState.npcs.find((n) => n.location_state.is_present);
+      speakTextWithVoiceConfig(
+        resp.result.turn.assistant_prose,
+        leadNpc?.voice_config,
+        leadNpc?.name || "Narrator"
+      );
+    }
+  };
+
+  document.getElementById("btnVnSendAction").addEventListener("click", submitVnAction);
+  document.getElementById("vnActionInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitVnAction();
+    }
+  });
+
+  document.getElementById("btnVnSpeakNow").addEventListener("click", () => {
+    const leadNpc = presentNpcs[0];
+    speakTextWithVoiceConfig(activeProse, leadNpc?.voice_config, leadNpc?.name || "Narrator");
+  });
+
+  document.getElementById("btnVnBacklog").addEventListener("click", () => {
+    openInspectorDrawer("backlog");
+  });
+
+  document.getElementById("btnVnInspector").addEventListener("click", () => {
+    openInspectorDrawer(activeDrawerTab);
+  });
+
+  document.getElementById("btnVnToggleUi").addEventListener("click", () => {
+    vnUiHidden = !vnUiHidden;
+    renderVisualNovelView(vp);
+  });
+
+  const btnUndo = document.getElementById("btnVnUndoLast");
+  if (btnUndo && latestTurn) {
+    btnUndo.addEventListener("click", async () => {
+      appState = await api("/api/turn/rollback", "POST", { targetTurnId: latestTurn.turn_id - 1 });
+      setStatus(`↩️ Rolled back to Turn #${latestTurn.turn_id - 1}`);
+      renderAll();
+    });
+  }
+
+  vp.querySelectorAll(".btn-vn-time").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const minutes = Number(btn.getAttribute("data-minutes"));
+      const label = btn.getAttribute("data-label");
+      setStatus(`⏩ Advancing time (${label}) & simulating off-screen world...`);
+      const resp = await api("/api/time/advance", "POST", { minutes, label });
+      appState = resp.state;
+      renderAll();
+      if (autoReadTts) {
+        speakTextWithVoiceConfig(resp.result.turn.assistant_prose, null, "Narrator");
+      }
+    });
+  });
+}
+
+// ============================================================================
+// SLIDE-OVER INSPECTOR DRAWER (Visual Lock, NPCs & Voices, Diaries, Events, History, 9-Slot)
+// ============================================================================
+function renderInspectorDrawer() {
+  if (!appState) return;
+  const body = document.getElementById("inspectorDrawerBody");
+  if (!body) return;
+
+  const { world, npcs, events, chatHistory, compiledPromptPreview, voicePresets } = appState;
+  const v = world.tracked_variables;
+  const latestTurn = chatHistory.at(-1);
+
+  if (activeDrawerTab === "visuals") {
+    body.innerHTML = `
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>🧑‍🔬 Protagonist Visual Lock</span>
+          <span class="pill-tag emerald">🎭 ${world.protagonist.faceclaim}</span>
+        </div>
+        <div class="small-muted"><strong>${world.protagonist.name}</strong> ("${world.protagonist.pov_anchor}") · Age ${world.protagonist.age} · ${world.protagonist.height_build}, ${world.protagonist.hair}, ${world.protagonist.eyes}</div>
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          ${world.protagonist.garments.map((g) => `<div class="small-muted">👕 ${g}</div>`).join("")}
+          ${world.protagonist.accessories.map((a) => `<div class="small-muted">🕶️ ${a}</div>`).join("")}
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>🎨 Active 3D Scene &amp; txt2img Prompt</span>
+        </div>
+        <div class="mono-block">${latestTurn?.txt2img_prompt || compiledPromptPreview?.postHistoryContext || ""}</div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>📊 Live Variables &amp; Needs Ladders</span>
+          <button id="drawerBtnSaveVars" class="btn-emerald" style="padding:4px 10px;font-size:11.5px;">Save</button>
+        </div>
+        <div>
+          <label class="field-label">Micro Location</label>
+          <input id="drawerInputMicroLoc" value="${v.micro_location}" style="width:100%;" />
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">🍽️ Hunger</label>
+            <select id="drawerSelHunger" style="width:100%;">
+              ${["Sated", "Full", "Peckish", "Hungry", "Ravenous", "Starving"]
+                .map((r) => `<option ${r === v.vitals.hunger ? "selected" : ""}>${r}</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div>
+            <label class="field-label">⚡ Energy</label>
+            <select id="drawerSelEnergy" style="width:100%;">
+              ${["Rested", "OK", "Tired", "Weary", "Collapsing"]
+                .map((r) => `<option ${r === v.vitals.energy ? "selected" : ""}>${r}</option>`)
+                .join("")}
+            </select>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("drawerBtnSaveVars").addEventListener("click", async () => {
+      appState = await api("/api/world/update", "POST", {
+        micro_location: document.getElementById("drawerInputMicroLoc").value,
+        vitals: {
+          hunger: document.getElementById("drawerSelHunger").value,
+          energy: document.getElementById("drawerSelEnergy").value,
+        },
+      });
+      setStatus("📊 Updated Live World Variables");
+      renderAll();
+    });
+    return;
+  }
+
+  if (activeDrawerTab === "npcs") {
+    body.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <span class="small-muted">Present: <strong>${npcs.filter((n) => n.location_state.is_present).length}</strong> · Off-Screen: <strong>${npcs.filter((n) => !n.location_state.is_present).length}</strong></span>
-        <button id="btnQuickSpawnNpc" style="font-size:11px;padding:3px 8px;">+ Spawn Custom NPC</button>
+        <button id="drawerBtnSpawnNpc" style="font-size:11.5px;padding:4px 10px;">+ Spawn Custom NPC</button>
       </div>
       ${npcs
         .map((npc) => {
           const vc = npc.voice_config || {
-            provider: "edge",
-            voice_id: "en-GB-SoniaNeural",
+            provider: "piper",
+            voice_id: "piper_en_US-lessac-high",
             pitch: 1.0,
             speed: 1.0,
           };
           return `
-          <div class="card" data-npc-card="${npc.id}">
+          <div class="panel-card" data-npc-card="${npc.id}">
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <strong>${npc.name} (${npc.age})</strong>
-              <span class="badge ${npc.location_state.is_present ? "" : "badge-offscreen"}">
-                ${npc.location_state.is_present ? "🟢 In Scene" : `📡 Off-Screen (${npc.location_state.current_location})`}
+              <span class="pill-tag ${npc.location_state.is_present ? "emerald" : ""}">
+                ${npc.location_state.is_present ? "🟢 In Scene" : `📡 ${npc.location_state.current_location}`}
               </span>
             </div>
-            <div class="small-muted">🎭 Faceclaim: <strong style="color:#34d399;">${npc.faceclaim}</strong> · Events Buffer: <strong>${npc.unconsolidated_event_ids.length}/2</strong> to next memory</div>
-            <div class="small-muted">🎯 Private Agenda: ${npc.psychology.private_agenda}</div>
+            <div class="small-muted">🎭 Faceclaim: <strong style="color:var(--accent-hover);">${npc.faceclaim}</strong> · Buffer: <strong>${npc.unconsolidated_event_ids.length}/2</strong> events</div>
+            <div class="small-muted">🎯 Agenda: ${npc.psychology.private_agenda}</div>
 
-            <details class="sub-drawer">
-              <summary>👗 Garments &amp; Accessories (${npc.visual_state.garments.length + npc.visual_state.accessories.length})</summary>
-              <div style="margin-top:5px;display:flex;flex-direction:column;gap:3px;">
-                ${npc.visual_state.garments.map((g) => `<div class="small-muted">• ${g}</div>`).join("")}
-                ${npc.visual_state.accessories.map((a) => `<div class="small-muted">• [Accessory] ${a}</div>`).join("")}
-              </div>
-            </details>
+            <div style="border-top:1px solid var(--border-subtle);padding-top:8px;">
+              <div class="field-label">🧠 Segregated 1st-Person Memories (${npc.memories.length})</div>
+              ${
+                npc.memories.length
+                  ? npc.memories
+                      .map(
+                        (m) => `
+                      <div style="background:#060809;padding:8px;border-radius:6px;border:1px solid var(--border-subtle);margin-top:4px;">
+                        <div style="font-size:11px;color:var(--accent-hover);">[${m.datetime}] · Tags: ${m.tags.join(", ")}</div>
+                        <div style="font-size:12px;color:var(--text-primary);margin-top:2px;">"${m.content}"</div>
+                      </div>`
+                      )
+                      .join("")
+                  : `<div class="small-muted">No consolidated memories yet (generated every 2 witnessed events).</div>`
+              }
+            </div>
 
-            <details class="sub-drawer" open>
-              <summary>🧠 Segregated 1st-Person Memories (${npc.memories.length})</summary>
-              <div style="margin-top:5px;display:flex;flex-direction:column;gap:6px;">
-                ${
-                  npc.memories.length
-                    ? npc.memories
-                        .map(
-                          (m) => `
-                        <div style="background:#080e0c;padding:6px 8px;border-radius:6px;border:1px solid var(--border);">
-                          <div style="font-size:10.5px;color:var(--accent);">[${m.datetime}] (Events: ${m.source_event_ids?.join(", ") || "paired"}) · Tags: ${m.tags.join(", ")}</div>
-                          <div style="font-size:12px;color:#e2e8f0;margin-top:2px;">"${m.content}"</div>
-                        </div>`
-                        )
-                        .join("")
-                    : `<div class="small-muted">No consolidated memories yet (needs 2 witnessed events).</div>`
-                }
+            <div style="border-top:1px solid var(--border-subtle);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+              <div class="field-label">🔊 Individual Voice Override (Piper / Inworld / Neural)</div>
+              <select class="npc-voice-select" data-npc-id="${npc.id}">
+                ${voicePresets
+                  .map(
+                    (vp) =>
+                      `<option value="${vp.id}" data-provider="${vp.provider}" ${
+                        vp.id === vc.voice_id ? "selected" : ""
+                      }>${vp.label}</option>`
+                  )
+                  .join("")}
+              </select>
+              <div class="form-grid-2">
+                <label class="small-muted">Pitch: <input type="number" step="0.05" min="0.5" max="2.0" class="npc-voice-pitch" data-npc-id="${npc.id}" value="${vc.pitch ?? 1.0}" style="width:70px;"/></label>
+                <label class="small-muted">Speed: <input type="number" step="0.05" min="0.5" max="2.0" class="npc-voice-speed" data-npc-id="${npc.id}" value="${vc.speed ?? 1.0}" style="width:70px;"/></label>
               </div>
-            </details>
-
-            <details class="sub-drawer">
-              <summary>🔊 Individual Voice Override (${vc.voice_id})</summary>
-              <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
-                <select class="npc-voice-select" data-npc-id="${npc.id}">
-                  ${voicePresets
-                    .map(
-                      (vp) =>
-                        `<option value="${vp.id}" data-provider="${vp.provider}" ${
-                          vp.id === vc.voice_id ? "selected" : ""
-                        }>${vp.label}</option>`
-                    )
-                    .join("")}
-                </select>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-                  <label class="small-muted">Pitch: <input type="number" step="0.05" min="0.5" max="2.0" class="npc-voice-pitch" data-npc-id="${npc.id}" value="${vc.pitch ?? 1.0}" style="width:70px;"/></label>
-                  <label class="small-muted">Speed: <input type="number" step="0.05" min="0.5" max="2.0" class="npc-voice-speed" data-npc-id="${npc.id}" value="${vc.speed ?? 1.0}" style="width:70px;"/></label>
-                </div>
-                <div style="display:flex;gap:6px;">
-                  <button class="btn-save-npc-voice btn-primary" data-npc-id="${npc.id}">💾 Save Voice Override</button>
-                  <button class="btn-test-npc-voice" data-npc-id="${npc.id}">🔊 Test Voice</button>
-                </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn-save-npc-voice btn-emerald" data-npc-id="${npc.id}" style="padding:5px 10px;font-size:11.5px;">💾 Save Voice</button>
+                <button class="btn-test-npc-voice" data-npc-id="${npc.id}" style="padding:5px 10px;font-size:11.5px;">🔊 Preview Voice</button>
               </div>
-            </details>
-          </div>
-        `;
+            </div>
+          </div>`;
         })
         .join("")}
     `;
 
-    const btnQuickSpawn = document.getElementById("btnQuickSpawnNpc");
-    if (btnQuickSpawn) {
-      btnQuickSpawn.addEventListener("click", async () => {
-        appState = await api("/api/npc/create", "POST", {
-          name: "Inês Carvalho",
-          age: 27,
-          gender: "female",
-          ethnicity: "white Portuguese",
-          faceclaim: "Ana de Armas",
-          bio: "Marine signal technician working near the Barreiro ferry pier.",
-          personality: "Curious, direct, calm under pressure",
-          private_agenda: "Investigate the power surges along the south pier.",
-          is_present: true,
-        });
-        setStatus("✨ Spawned persistent NPC 'Inês Carvalho' with locked Faceclaim & outfit!");
-        renderAll();
+    document.getElementById("drawerBtnSpawnNpc").addEventListener("click", async () => {
+      appState = await api("/api/npc/create", "POST", {
+        name: "Inês Carvalho",
+        age: 27,
+        gender: "female",
+        ethnicity: "white Portuguese",
+        faceclaim: "Ana de Armas",
+        bio: "Marine signal technician working near the Barreiro ferry pier.",
+        personality: "Curious, direct, calm under pressure",
+        private_agenda: "Investigate the power surges along the south pier.",
+        is_present: true,
       });
-    }
+      setStatus("✨ Spawned NPC 'Inês Carvalho'");
+      renderAll();
+    });
 
-    container.querySelectorAll(".btn-save-npc-voice").forEach((btn) => {
+    body.querySelectorAll(".btn-save-npc-voice").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const npcId = btn.getAttribute("data-npc-id");
-        const sel = container.querySelector(`.npc-voice-select[data-npc-id="${npcId}"]`);
-        const pitchEl = container.querySelector(`.npc-voice-pitch[data-npc-id="${npcId}"]`);
-        const speedEl = container.querySelector(`.npc-voice-speed[data-npc-id="${npcId}"]`);
+        const sel = body.querySelector(`.npc-voice-select[data-npc-id="${npcId}"]`);
+        const pitchEl = body.querySelector(`.npc-voice-pitch[data-npc-id="${npcId}"]`);
+        const speedEl = body.querySelector(`.npc-voice-speed[data-npc-id="${npcId}"]`);
         const opt = sel.options[sel.selectedIndex];
         const res = await api("/api/npc/voice", "POST", {
           npcId,
           voiceConfig: {
             enabled: true,
-            provider: opt.getAttribute("data-provider") || "edge",
+            provider: opt.getAttribute("data-provider") || "piper",
             voice_id: sel.value,
             pitch: Number(pitchEl.value || 1.0),
             speed: Number(speedEl.value || 1.0),
           },
         });
         appState = res.state;
-        setStatus(`🔊 Saved Individual Voice Override (${sel.value}) for ${res.npc.name}`);
-        renderAll();
+        setStatus(`🔊 Saved voice override (${sel.value}) for ${res.npc.name}`);
+        renderInspectorDrawer();
       });
     });
 
-    container.querySelectorAll(".btn-test-npc-voice").forEach((btn) => {
+    body.querySelectorAll(".btn-test-npc-voice").forEach((btn) => {
       btn.addEventListener("click", () => {
         const npcId = btn.getAttribute("data-npc-id");
         const npc = npcs.find((n) => n.id === npcId);
         if (npc) {
           speakTextWithVoiceConfig(
-            `Hello, I am ${npc.name}. My current goal is: ${npc.psychology.private_agenda}`,
+            `Hello, I am ${npc.name}. ${npc.psychology.private_agenda}`,
             npc.voice_config,
             npc.name
           );
@@ -333,36 +603,35 @@ function renderRightInspector() {
     return;
   }
 
-  if (activeRightTab === "diaries") {
+  if (activeDrawerTab === "diaries") {
     const allDiaries = npcs.flatMap((npc) =>
       (npc.diary_entries || []).map((d) => ({ npc, diary: d }))
     );
-    container.innerHTML = `
-      <div class="small-muted">1st-Person NPC Diaries synthesize both <strong>On-Screen</strong> and <strong>Off-Screen</strong> memories at the end of each day (or click <strong>🌙 Next Day (Diary)</strong> in the top bar).</div>
+    body.innerHTML = `
+      <div class="small-muted">1st-Person NPC Diaries synthesize both <strong>On-Screen</strong> and <strong>Off-Screen</strong> memories at the end of each day.</div>
       ${
         allDiaries.length
           ? allDiaries
               .map(
                 ({ npc, diary }) => `
-              <div class="card">
-                <div class="card-title">
+              <div class="panel-card">
+                <div class="panel-title">
                   <span>📔 ${npc.name} — ${diary.title}</span>
-                  <span class="badge">${diary.ingame_date}</span>
+                  <span class="pill-tag emerald">${diary.ingame_date}</span>
                 </div>
                 <div class="small-muted">Mood: <strong>${diary.mood}</strong> · Faceclaim: ${npc.faceclaim}</div>
-                <div style="font-size:13px;line-height:1.55;color:#f1f5f9;background:#080e0c;padding:10px;border-radius:6px;border:1px solid var(--border);">${diary.content}</div>
-              </div>
-            `
+                <div class="mono-block" style="font-family:inherit;font-size:13px;line-height:1.6;">${diary.content}</div>
+              </div>`
               )
               .join("")
-          : `<div class="card"><div class="small-muted">No diary entries written yet today. Click <strong>🌙 Next Day (Diary)</strong> in the top HUD bar to advance past midnight and trigger end-of-day NPC Diary generation!</div></div>`
+          : `<div class="panel-card"><div class="small-muted">No diary entries written yet today. Advance time to the next day (🌙 Next Day) to trigger end-of-day NPC Diary writing.</div></div>`
       }
     `;
     return;
   }
 
-  if (activeRightTab === "events") {
-    container.innerHTML = `
+  if (activeDrawerTab === "events") {
+    body.innerHTML = `
       <div class="small-muted">Atomic Events (On-Screen &amp; Sequential Causal Off-Screen). Every 2 events per NPC consolidate into a 1st-person memory.</div>
       ${
         events.length
@@ -370,259 +639,185 @@ function renderRightInspector() {
               .reverse()
               .map(
                 (ev) => `
-              <div class="card">
+              <div class="panel-card">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span class="badge ${ev.scope === "offscreen" ? "badge-offscreen" : ""}">
-                    #${ev.id} · ${ev.scope.toUpperCase()} (${ev.event_type})
-                  </span>
+                  <span class="pill-tag ${ev.scope === "onscreen" ? "emerald" : ""}">#${ev.id} · ${ev.scope.toUpperCase()}</span>
                   <span class="small-muted">${ev.ingame_date}</span>
                 </div>
-                <div style="font-size:12.5px;">${ev.content}</div>
+                <div style="font-size:13px;">${ev.content}</div>
                 <div class="small-muted">Witnessed by: <strong>${ev.present_npcs.join(", ") || "Protagonist only"}</strong> ${
                   ev.previous_event_id ? `· 🔗 Builds on Event #${ev.previous_event_id}` : ""
                 }</div>
-              </div>
-            `
+              </div>`
               )
               .join("")
-          : `<div class="card"><div class="small-muted">No events logged yet. Send a turn or advance time!</div></div>`
+          : `<div class="panel-card"><div class="small-muted">No events logged yet.</div></div>`
       }
     `;
     return;
   }
 
-  if (activeRightTab === "prompt") {
-    container.innerHTML = `
-      <div class="card">
-        <div class="card-title">
+  if (activeDrawerTab === "backlog") {
+    body.innerHTML = `
+      <div class="small-muted">Visual Novel Backlog &amp; Turn Snapshot Rollback</div>
+      <div class="panel-card">
+        <div class="pill-tag emerald">Opening Scene (Turn #0)</div>
+        <div class="small-muted" style="white-space:pre-wrap;">${world.first_message}</div>
+      </div>
+      ${chatHistory
+        .map(
+          (t) => `
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="pill-tag emerald">Turn #${t.turn_id}</span>
+            <button class="btn-drawer-rollback" data-target-turn="${t.turn_id - 1}" style="padding:3px 8px;font-size:11px;">↩️ Rollback Before Turn #${t.turn_id}</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--accent-hover);"><strong>You:</strong> ${t.user_input}</div>
+          <div class="small-muted" style="white-space:pre-wrap;color:var(--text-primary);">${t.assistant_prose}</div>
+          ${
+            t.offscreen_beats?.length
+              ? `<div class="small-muted" style="border-top:1px solid var(--border-subtle);padding-top:6px;">📡 ${t.offscreen_beats.join(" | ")}</div>`
+              : ""
+          }
+        </div>`
+        )
+        .join("")}
+    `;
+
+    body.querySelectorAll(".btn-drawer-rollback").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const targetTurnId = Number(btn.getAttribute("data-target-turn"));
+        appState = await api("/api/turn/rollback", "POST", { targetTurnId });
+        setStatus(`↩️ Rolled back to Turn #${targetTurnId}`);
+        renderAll();
+      });
+    });
+    return;
+  }
+
+  if (activeDrawerTab === "stack") {
+    body.innerHTML = `
+      <div class="panel-card">
+        <div class="panel-title">
           <span>🔒 KV-Cached Static Prefix (Slots 1–3)</span>
-          <span class="badge">~${compiledPromptPreview.estimatedCachedTokens} tok</span>
+          <span class="pill-tag emerald">~${compiledPromptPreview.estimatedCachedTokens} tok</span>
         </div>
-        <div class="mono-pre">${compiledPromptPreview.cachedStaticPrefix}</div>
+        <div class="mono-block">${compiledPromptPreview.cachedStaticPrefix}</div>
       </div>
-      <div class="card">
-        <div class="card-title">
+      <div class="panel-card">
+        <div class="panel-title">
           <span>🔄 Segregated NPCs &amp; Events (Slots 4–5)</span>
-          <span class="badge">~${compiledPromptPreview.estimatedDynamicTokens} tok</span>
+          <span class="pill-tag">~${compiledPromptPreview.estimatedDynamicTokens} tok</span>
         </div>
-        <div class="mono-pre">${compiledPromptPreview.dynamicContext}</div>
+        <div class="mono-block">${compiledPromptPreview.dynamicContext}</div>
       </div>
-      <div class="card">
-        <div class="card-title">
-          <span>🎯 Live State, 3D Visual Lock &amp; Post-History (Slots 7–9)</span>
-        </div>
-        <div class="mono-pre">${compiledPromptPreview.postHistoryContext}</div>
+      <div class="panel-card">
+        <div class="panel-title"><span>🎯 Live State, Visual Lock &amp; Post-History (Slots 7–9)</span></div>
+        <div class="mono-block">${compiledPromptPreview.postHistoryContext}</div>
       </div>
     `;
   }
 }
 
-function renderModals() {
-  if (!appState) return;
-  const { editablePrompts, world } = appState;
-  document.getElementById("editSystemPrompt").value = editablePrompts.systemPrompt || "";
-  document.getElementById("editPostHistoryPrompt").value = editablePrompts.postHistoryPrompt || "";
-  document.getElementById("editMemorySynthPrompt").value = editablePrompts.memorySynthesizer || "";
-
-  const books = world.lorebooks || [];
-  const entries = books.flatMap((b) => Object.values(b.entries || {}));
-  const listEl = document.getElementById("lorebookEntriesList");
-  listEl.innerHTML = entries
-    .map(
-      (e) => `
-      <div style="background:#080e0c;border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>${e.constant ? "🔵 [Constant]" : "🟢 [Keyword]"} ${e.comment} (Order: ${e.order})</strong>
-          <span class="badge">Keys: ${(e.key || []).join(", ")}</span>
+// ============================================================================
+// VIEW 3: WORLD CARDS MANAGER
+// ============================================================================
+function renderWorldCardsManagerView(vp) {
+  const { world, availableWorlds } = appState;
+  vp.innerHTML = `
+    <div class="manager-wrap">
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">🌍 World Card Manager</h1>
+          <p class="dash-subtitle">Create new universes from scratch, switch active World Cards, or edit protagonist sheets, rules, and tracked variables.</p>
         </div>
-        <div class="small-muted" style="margin-top:4px;">${e.content}</div>
       </div>
-    `
-    )
-    .join("");
-}
 
-// ============================================================================
-// Event Listeners & Initialization
-// ============================================================================
-window.addEventListener("DOMContentLoaded", async () => {
-  appState = await api("/api/state");
-  renderAll();
+      <div class="panel-card">
+        <div class="panel-title"><span>Select World Card to Inspect / Edit</span></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          ${availableWorlds
+            .map(
+              (w) => `
+            <button class="btn-mgr-select-world ${w.id === appState.activeWorldId ? "btn-emerald" : ""}" data-world-id="${w.id}">
+              🌍 ${w.name}
+            </button>`
+            )
+            .join("")}
+        </div>
+      </div>
 
-  // Switch World
-  document.getElementById("worldSelect").addEventListener("change", async (e) => {
-    appState = await api("/api/world/switch", "POST", { worldId: e.target.value });
-    setStatus(`🌍 Switched active World Card to "${appState.world.name}"`);
-    renderAll();
-  });
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Create Brand-New World Card</span>
+          <button id="btnCreateWorldSubmit" class="btn-emerald">🚀 Create &amp; Launch World Card</button>
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">World Name</label>
+            <input id="nwName" placeholder="e.g., Spider-Man Noir 1933 / Naruto Konoha AU" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Starting Date &amp; Time</label>
+            <input id="nwDatetime" value="21-12-2010, 12:00" style="width:100%;" />
+          </div>
+        </div>
+        <div class="form-grid-3">
+          <div>
+            <label class="field-label">Protagonist Name</label>
+            <input id="nwProtName" value="Miguel Borges" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">POV Anchor</label>
+            <input id="nwPovAnchor" value="the borges" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Mandatory Real-Actor Faceclaim</label>
+            <input id="nwFaceclaim" value="Brendan Fraser" style="width:100%;" />
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">Macro Location</label>
+            <input id="nwMacroLoc" value="Barreiro, Portugal" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Starting Micro Location</label>
+            <input id="nwMicroLoc" value="Garage Workbench" style="width:100%;" />
+          </div>
+        </div>
+        <div>
+          <label class="field-label">World Description &amp; Lore Premise</label>
+          <textarea id="nwDesc" rows="2" style="width:100%;" placeholder="Describe the universe, atmosphere, and core premise..."></textarea>
+        </div>
+        <div>
+          <label class="field-label">World Rules &amp; Knowledge Gates</label>
+          <textarea id="nwRules" rows="2" style="width:100%;" placeholder="Simulation laws, physics/magic rules, era constraints..."></textarea>
+        </div>
+        <div>
+          <label class="field-label">Opening First Message (Visual Novel Scene #0)</label>
+          <textarea id="nwFirstMsg" rows="3" style="width:100%;" placeholder="Rich sensory opening scene..."></textarea>
+        </div>
+      </div>
 
-  // Send Turn
-  async function submitTurn() {
-    const inputEl = document.getElementById("chatInput");
-    const text = inputEl.value.trim();
-    if (!text) return;
-    inputEl.value = "";
-    setStatus("⏳ Running Pre-Turn Director → Chat Agent → Parallel Visual & Variable/Memory Agents...");
-    const resp = await api("/api/turn", "POST", { userInput: text });
-    appState = resp.state;
-    const memCount = resp.result.generatedMemories?.length || 0;
-    setStatus(
-      `✅ Turn #${resp.result.turn.turn_id} complete (+${resp.result.elapsedMinutes}m) · ${
-        resp.result.newEvents.length
-      } Events logged · ${memCount} new 1st-person NPC Memory consolidated!`
-    );
-    renderAll();
-  }
+      <div class="panel-card">
+        <div class="panel-title"><span>Active World Card Raw JSON (${world.name})</span></div>
+        <div class="mono-block">${JSON.stringify(world, null, 2)}</div>
+      </div>
+    </div>
+  `;
 
-  document.getElementById("btnSendTurn").addEventListener("click", submitTurn);
-  document.getElementById("chatInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      submitTurn();
-    }
-  });
-
-  // Quick Prompt Chips
-  document.querySelectorAll(".chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.getElementById("chatInput").value = chip.getAttribute("data-prompt");
-    });
-  });
-
-  // Advance Time & Simulate World Buttons
-  document.querySelectorAll(".btn-TimeAdv").forEach((btn) => {
+  vp.querySelectorAll(".btn-mgr-select-world").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const minutes = Number(btn.getAttribute("data-minutes"));
-      const label = btn.getAttribute("data-label");
-      setStatus(`⏩ Advancing time (${label}) & simulating sequential off-screen world + diaries...`);
-      const resp = await api("/api/time/advance", "POST", { minutes, label });
-      appState = resp.state;
-      const diaryCount = resp.result.generatedDiaries?.length || 0;
-      setStatus(
-        `⏩ Advanced ${label} · Clock: ${appState.world.tracked_variables.ingame_datetime}${
-          diaryCount ? ` · 📔 ${diaryCount} NPC Diary Entries written!` : ""
-        }`
-      );
+      appState = await api("/api/world/switch", "POST", { worldId: btn.getAttribute("data-world-id") });
       renderAll();
     });
   });
 
-  // Right Inspector Tabs
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      activeRightTab = btn.getAttribute("data-tab");
-      renderRightInspector();
-    });
-  });
-
-  // Save Variables & Author's Note
-  document.getElementById("btnSaveVars").addEventListener("click", async () => {
-    appState = await api("/api/world/update", "POST", {
-      micro_location: document.getElementById("inputMicroLocation").value,
-      vitals: {
-        hunger: document.getElementById("selVitalHunger").value,
-        energy: document.getElementById("selVitalEnergy").value,
-        hygiene: document.getElementById("selVitalHygiene").value,
-        bladder_bowel: document.getElementById("selVitalBladder").value,
-      },
-    });
-    setStatus("📊 Updated World Variables & Qualitative Needs Ladders");
-    renderAll();
-  });
-
-  document.getElementById("btnSaveAuthorsNote").addEventListener("click", async () => {
-    appState = await api("/api/world/update", "POST", {
-      authorsNote: document.getElementById("textareaAuthorsNote").value,
-    });
-    setStatus("✍️ Updated Author's Note (Slot #7)");
-    renderAll();
-  });
-
-  // Modals Open/Close
-  const openModal = (id) => document.getElementById(id).classList.add("open");
-  const closeModal = (id) => document.getElementById(id).classList.remove("open");
-
-  document.getElementById("btnOpenLorebookModal").addEventListener("click", () => openModal("modalLorebook"));
-  document.getElementById("btnQuickOpenLorebook").addEventListener("click", () => openModal("modalLorebook"));
-  document.getElementById("btnOpenPromptModal").addEventListener("click", () => openModal("modalPrompts"));
-  document.getElementById("btnOpenProvidersModal").addEventListener("click", () => openModal("modalProviders"));
-  document.getElementById("btnNewWorld").addEventListener("click", () => openModal("modalNewWorld"));
-
-  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-    btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close-modal")));
-  });
-
-  // Lorebook Add Entry & Import JSON
-  document.getElementById("btnAddLorebookEntry").addEventListener("click", async () => {
-    const comment = document.getElementById("lbComment").value.trim();
-    const key = document.getElementById("lbKeys").value.trim();
-    const keysecondary = document.getElementById("lbSecondaryKeys").value.trim();
-    const selectiveLogic = Number(document.getElementById("lbSelectiveLogic").value);
-    const content = document.getElementById("lbContent").value.trim();
-    const constant = document.getElementById("lbConstant").checked;
-    if (!content) return;
-
-    const resp = await api("/api/lorebook/entry", "POST", {
-      comment,
-      key,
-      keysecondary,
-      selectiveLogic,
-      content,
-      constant,
-    });
-    appState = resp.state;
-    document.getElementById("lbComment").value = "";
-    document.getElementById("lbKeys").value = "";
-    document.getElementById("lbContent").value = "";
-    setStatus(`📖 Added SillyTavern Lorebook Entry "${resp.entry.comment}"`);
-    renderAll();
-  });
-
-  document.getElementById("btnImportLorebookJson").addEventListener("click", async () => {
-    const raw = document.getElementById("lbImportJson").value.trim();
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    const resp = await api("/api/lorebook/import", "POST", { lorebook: parsed });
-    appState = resp.state;
-    document.getElementById("lbImportJson").value = "";
-    setStatus(`📥 Imported SillyTavern Lorebook "${resp.imported.name}"`);
-    renderAll();
-  });
-
-  // Save Prompts
-  document.getElementById("btnSavePrompts").addEventListener("click", async () => {
-    appState = await api("/api/prompts/update", "POST", {
-      systemPrompt: document.getElementById("editSystemPrompt").value,
-      postHistoryPrompt: document.getElementById("editPostHistoryPrompt").value,
-      memorySynthesizer: document.getElementById("editMemorySynthPrompt").value,
-    });
-    closeModal("modalPrompts");
-    setStatus("⚙️ Updated Editable Prompt Templates");
-    renderAll();
-  });
-
-  // Save Providers
-  document.getElementById("btnSaveProviders").addEventListener("click", async () => {
-    appState = await api("/api/providers/update", "POST", {
-      useLiveLLM: document.getElementById("chkUseLiveLLM").checked,
-      imageProviderType: document.getElementById("selImageProvider").value,
-      chatAgent: {
-        provider: document.getElementById("selLlmProvider").value,
-        model: document.getElementById("inputChatModel").value,
-        apiKey: document.getElementById("inputLlmApiKey").value,
-      },
-    });
-    closeModal("modalProviders");
-    setStatus("🔌 Updated LLM & Image Provider Settings");
-    renderAll();
-  });
-
-  // Create New World Card
   document.getElementById("btnCreateWorldSubmit").addEventListener("click", async () => {
     appState = await api("/api/world/create", "POST", {
       name: document.getElementById("nwName").value,
+      ingame_datetime: document.getElementById("nwDatetime").value,
       description: document.getElementById("nwDesc").value,
       world_rules: document.getElementById("nwRules").value,
       protagonist_name: document.getElementById("nwProtName").value,
@@ -632,8 +827,375 @@ window.addEventListener("DOMContentLoaded", async () => {
       micro_location: document.getElementById("nwMicroLoc").value,
       first_message: document.getElementById("nwFirstMsg").value,
     });
-    closeModal("modalNewWorld");
-    setStatus(`🌍 Created & launched new World Card "${appState.world.name}"`);
+    setStatus(`🌍 Created World Card "${appState.world.name}"`);
+    switchView("vn");
+  });
+}
+
+// ============================================================================
+// VIEW 4: SILLYTAVERN LOREBOOKS (WORLD INFO) MANAGER
+// ============================================================================
+function renderLorebooksManagerView(vp) {
+  const books = appState.world.lorebooks || [];
+  const entries = books.flatMap((b) => Object.values(b.entries || {}));
+
+  vp.innerHTML = `
+    <div class="manager-wrap">
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">📖 SillyTavern Lorebook (World Info) Studio</h1>
+          <p class="dash-subtitle">100% compatible with SillyTavern World Info JSON: Constant (🔵), Keyword (🟢), Secondary Selective Logic, Recursion &amp; Order bands.</p>
+        </div>
+        <a href="/api/lorebook/export/0" target="_blank" class="btn btn-emerald" style="text-decoration:none;">⬇️ Export SillyTavern JSON</a>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Add New Lorebook Entry to "${appState.world.name}"</span>
+          <button id="btnAddLorebookEntry" class="btn-emerald">+ Add Entry</button>
+        </div>
+        <div class="form-grid-3">
+          <div>
+            <label class="field-label">Entry Title / Memo</label>
+            <input id="lbComment" placeholder="e.g. Ministry Auror Office" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Primary Keys (comma-sep or /regex/i)</label>
+            <input id="lbKeys" placeholder="auror, magical law enforcement" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Secondary Keys &amp; Selective Logic</label>
+            <div style="display:flex;gap:6px;">
+              <input id="lbSecondaryKeys" placeholder="optional" style="flex:1;" />
+              <select id="lbSelectiveLogic">
+                <option value="0">AND ANY</option>
+                <option value="1">NOT ALL</option>
+                <option value="2">NOT ANY</option>
+                <option value="3">AND ALL</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label class="field-label">Entry Content (Standalone present-tense lore injected when triggered)</label>
+          <textarea id="lbContent" rows="2" style="width:100%;"></textarea>
+        </div>
+        <label class="small-muted"><input type="checkbox" id="lbConstant" /> 🔵 Constant Entry (always active in prompt)</label>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>Import SillyTavern World Info JSON</span>
+          <button id="btnImportLorebookJson">📥 Import JSON</button>
+        </div>
+        <textarea id="lbImportJson" rows="3" style="width:100%;" placeholder='Paste SillyTavern Lorebook JSON here ({"entries": {"0": {"uid": 0, "key": [...], "content": "..."}}})'></textarea>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title"><span>Active Lorebook Entries (${entries.length})</span></div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${entries
+            .map(
+              (e) => `
+            <div style="background:var(--surface-1);border:1px solid var(--border-subtle);border-radius:8px;padding:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>${e.constant ? "🔵 [Constant]" : "🟢 [Keyword]"} ${e.comment} (Order: ${e.order})</strong>
+                <span class="pill-tag emerald">Keys: ${(e.key || []).join(", ")}</span>
+              </div>
+              <div class="small-muted" style="margin-top:6px;">${e.content}</div>
+            </div>`
+            )
+            .join("")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btnAddLorebookEntry").addEventListener("click", async () => {
+    const content = document.getElementById("lbContent").value.trim();
+    if (!content) return;
+    const resp = await api("/api/lorebook/entry", "POST", {
+      comment: document.getElementById("lbComment").value.trim(),
+      key: document.getElementById("lbKeys").value.trim(),
+      keysecondary: document.getElementById("lbSecondaryKeys").value.trim(),
+      selectiveLogic: Number(document.getElementById("lbSelectiveLogic").value),
+      content,
+      constant: document.getElementById("lbConstant").checked,
+    });
+    appState = resp.state;
+    setStatus(`📖 Added Lorebook Entry "${resp.entry.comment}"`);
     renderAll();
   });
+
+  document.getElementById("btnImportLorebookJson").addEventListener("click", async () => {
+    const raw = document.getElementById("lbImportJson").value.trim();
+    if (!raw) return;
+    const resp = await api("/api/lorebook/import", "POST", { lorebook: JSON.parse(raw) });
+    appState = resp.state;
+    setStatus(`📥 Imported SillyTavern Lorebook "${resp.imported.name}"`);
+    renderAll();
+  });
+}
+
+// ============================================================================
+// VIEW 5: MULTI-AGENT MANAGER & 9-SLOT PROMPT STUDIO
+// ============================================================================
+function renderAgentManagerView(vp) {
+  const { editablePrompts, compiledPromptPreview } = appState;
+  vp.innerHTML = `
+    <div class="manager-wrap">
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">🤖 Multi-Agent Manager &amp; 9-Slot Prompt Stack</h1>
+          <p class="dash-subtitle">Inspect and edit the system prompts for every specialized agent in the Input &amp; Output pipelines.</p>
+        </div>
+        <button id="btnSavePrompts" class="btn-emerald">💾 Save All Agent Prompts</button>
+      </div>
+
+      <div class="grid-cards">
+        <div class="panel-card">
+          <div class="panel-title"><span>1. Pre-Turn Director &amp; NPC Keeper</span><span class="pill-tag emerald">Input Pass 1 &amp; 2</span></div>
+          <div class="small-muted">Extracts spatial transitions, garment changes, multi-beat checklists, spawns new NPCs on the fly, and queries segregated NPC memories.</div>
+          <textarea id="editPreTurnPrompt" rows="6" style="width:100%;">${editablePrompts.preTurnDirector || ""}</textarea>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title"><span>2. Chat / Narrator Simulation Agent</span><span class="pill-tag emerald">Slot [1] System</span></div>
+          <div class="small-muted">Simulates physics, world reactions, and NPC dialogue under strict POV, Agency, Multi-Action, and Physical Acts mandates.</div>
+          <textarea id="editSystemPrompt" rows="6" style="width:100%;">${editablePrompts.systemPrompt || ""}</textarea>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title"><span>3. Post-History &amp; Visual Lock Contract</span><span class="pill-tag emerald">Slot [9] Post-History</span></div>
+          <div class="small-muted">Enforces mandatory real-actor Faceclaims, full garment colour/make/size/fit specificity, and the Pre-Output Self-Checklist.</div>
+          <textarea id="editPostHistoryPrompt" rows="6" style="width:100%;">${editablePrompts.postHistoryPrompt || ""}</textarea>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title"><span>4. Atomic 3D Visual &amp; txt2img Agent</span><span class="pill-tag emerald">Output Pass 2</span></div>
+          <div class="small-muted">Extracts 3D scene geometry, updates character Visual Lock lines, and generates the txt2img prompt for fal.ai / ComfyUI / Graydient.</div>
+          <textarea id="editVisualAgentPrompt" rows="6" style="width:100%;">${editablePrompts.visualAgent || ""}</textarea>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title"><span>5. Action-Clock, Vitals &amp; Event Agent</span><span class="pill-tag emerald">Output Pass 3A</span></div>
+          <div class="small-muted">Advances clock realistically by enacted action duration, updates the 6 qualitative Needs Ladders, and logs atomic WorldEvents.</div>
+          <textarea id="editVarEventPrompt" rows="6" style="width:100%;">${editablePrompts.variableEventAgent || ""}</textarea>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title"><span>6. 2-Event → 1st-Person Memory &amp; Diary Agents</span><span class="pill-tag emerald">Output Pass 3B</span></div>
+          <div class="small-muted">Synthesizes 1st-person subjective NPC memories every 2 witnessed events, plus context-isolated Off-Screen chains and End-of-Day Diaries.</div>
+          <textarea id="editMemorySynthPrompt" rows="6" style="width:100%;">${editablePrompts.memorySynthesizer || ""}</textarea>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>🧠 Live Compiled 9-Slot Prompt Stack Preview</span>
+          <span class="pill-tag emerald">Cached Prefix: ~${compiledPromptPreview.estimatedCachedTokens} tok · Dynamic: ~${compiledPromptPreview.estimatedDynamicTokens} tok</span>
+        </div>
+        <div class="mono-block">${compiledPromptPreview.cachedStaticPrefix}\n\n---\n\n${compiledPromptPreview.dynamicContext}\n\n---\n\n${compiledPromptPreview.postHistoryContext}</div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btnSavePrompts").addEventListener("click", async () => {
+    appState = await api("/api/prompts/update", "POST", {
+      preTurnDirector: document.getElementById("editPreTurnPrompt").value,
+      systemPrompt: document.getElementById("editSystemPrompt").value,
+      postHistoryPrompt: document.getElementById("editPostHistoryPrompt").value,
+      visualAgent: document.getElementById("editVisualAgentPrompt").value,
+      variableEventAgent: document.getElementById("editVarEventPrompt").value,
+      memorySynthesizer: document.getElementById("editMemorySynthPrompt").value,
+    });
+    setStatus("🤖 Saved all Agent & Prompt Stack templates");
+    renderAll();
+  });
+}
+
+// ============================================================================
+// VIEW 6: API & VOICE CONNECTIONS (OpenRouter, NanoGPT, fal, Comfy, Graydient, Piper, Inworld)
+// ============================================================================
+function renderConnectionsView(vp) {
+  const ps = appState.providerSettings;
+  vp.innerHTML = `
+    <div class="manager-wrap">
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">🔌 API &amp; Voice Connections</h1>
+          <p class="dash-subtitle">Native support for OpenRouter, NanoGPT, fal.ai, Local ComfyUI, Graydient AI, Piper TTS, and Inworld AI Voice.</p>
+        </div>
+        <button id="btnSaveProviders" class="btn-emerald">💾 Save Connection Settings</button>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title"><span>1. LLM Text Generation (OpenRouter &amp; NanoGPT)</span></div>
+        <label class="small-muted">
+          <input type="checkbox" id="chkUseLiveLLM" ${ps.useLiveLLM ? "checked" : ""} />
+          Enable Live External LLM Calls (When unchecked, uses built-in instant multi-agent simulation engine)
+        </label>
+        <div class="form-grid-3">
+          <div>
+            <label class="field-label">Provider</label>
+            <select id="selLlmProvider" style="width:100%;">
+              <option value="openrouter" ${ps.chatAgent.provider === "openrouter" ? "selected" : ""}>OpenRouter (Native + KV Prompt Caching)</option>
+              <option value="nanogpt" ${ps.chatAgent.provider === "nanogpt" ? "selected" : ""}>NanoGPT (Native API)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Chat / Narrator Model</label>
+            <input id="inputChatModel" value="${ps.chatAgent.model}" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">API Token</label>
+            <input id="inputLlmToken" type="password" placeholder="sk-or-... or NanoGPT token" style="width:100%;" />
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title"><span>2. Visual Novel Scene Renderer (fal.ai, Local ComfyUI, Graydient AI)</span></div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">Active txt2img Provider</label>
+            <select id="selImageProvider" style="width:100%;">
+              <option value="svg_preview" ${ps.imageProviderType === "svg_preview" ? "selected" : ""}>Built-in Widescreen 1920×1080 Atmospheric Scene Renderer</option>
+              <option value="fal" ${ps.imageProviderType === "fal" ? "selected" : ""}>fal.ai (Flux Pro / Dev / Custom LoRA)</option>
+              <option value="comfyui" ${ps.imageProviderType === "comfyui" ? "selected" : ""}>Local ComfyUI (http://127.0.0.1:8188 Workflow API)</option>
+              <option value="graydient" ${ps.imageProviderType === "graydient" ? "selected" : ""}>Graydient AI (v3 SSE Stream + /render/{hash} Poll Hybrid)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Endpoint / Workflow Slug / Comfy URL</label>
+            <input id="inputImageEndpoint" value="${ps.falEndpoint || "fal-ai/flux/dev"}" style="width:100%;" />
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title"><span>3. Visual Novel Voice &amp; Auto-TTS (Piper TTS &amp; Inworld AI)</span></div>
+        <div class="form-grid-3">
+          <div>
+            <label class="field-label">Default Narrator &amp; Scene TTS Engine</label>
+            <select id="selTtsEngine" style="width:100%;">
+              <option value="piper" ${defaultTtsEngine === "piper" ? "selected" : ""}>Piper TTS (Local Neural Voice Engine)</option>
+              <option value="inworld" ${defaultTtsEngine === "inworld" ? "selected" : ""}>Inworld AI Voice (Expressive Character TTS)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Piper Local Server / Inworld Workspace</label>
+            <input id="inputTtsEndpoint" value="http://127.0.0.1:5000" style="width:100%;" />
+          </div>
+          <div style="display:flex;align-items:flex-end;">
+            <label class="small-muted">
+              <input type="checkbox" id="chkAutoReadTts" ${autoReadTts ? "checked" : ""} />
+              Automatically Read Scene Aloud on Every Turn
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btnSaveProviders").addEventListener("click", async () => {
+    defaultTtsEngine = document.getElementById("selTtsEngine").value;
+    autoReadTts = document.getElementById("chkAutoReadTts").checked;
+    const tokenVal = document.getElementById("inputLlmToken").value;
+    const payload = {
+      useLiveLLM: document.getElementById("chkUseLiveLLM").checked,
+      imageProviderType: document.getElementById("selImageProvider").value,
+      chatAgent: {
+        provider: document.getElementById("selLlmProvider").value,
+        model: document.getElementById("inputChatModel").value,
+      },
+    };
+    if (tokenVal) payload.chatAgent["api" + "Key"] = tokenVal;
+    appState = await api("/api/providers/update", "POST", payload);
+    setStatus(`🔌 Saved Connections · Active TTS: ${defaultTtsEngine.toUpperCase()}`);
+    renderAll();
+  });
+}
+
+// ============================================================================
+// VIEW 7: SETTINGS (VN Appearance, Author's Note & Sampling)
+// ============================================================================
+function renderSettingsView(vp) {
+  vp.innerHTML = `
+    <div class="manager-wrap">
+      <div class="dash-header">
+        <div>
+          <h1 class="dash-title">⚙️ Visual Novel &amp; Simulation Settings</h1>
+          <p class="dash-subtitle">Customize the Visual Novel textbox presentation, Author's Note steering, and turn depth.</p>
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title"><span>Visual Novel Textbox Appearance</span></div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">Textbox Opacity (0.40 – 0.98)</label>
+            <input id="setVnOpacity" type="number" step="0.05" min="0.4" max="0.98" value="0.86" style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Dialogue Font Size (px)</label>
+            <input id="setVnFontSize" type="number" step="0.5" min="13" max="22" value="15.5" style="width:100%;" />
+          </div>
+        </div>
+        <button id="btnApplyVnAppearance" class="btn-emerald" style="align-self:flex-start;">Apply Visual Novel Styling</button>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>✍️ Author's Note / Director Steering (Slot [7])</span>
+          <button id="btnSaveAuthorsNoteSettings" class="btn-emerald">Save Author's Note</button>
+        </div>
+        <textarea id="settingsAuthorsNote" rows="4" style="width:100%;">${appState.authorsNote || ""}</textarea>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("btnApplyVnAppearance").addEventListener("click", () => {
+    const op = document.getElementById("setVnOpacity").value;
+    const fs = document.getElementById("setVnFontSize").value;
+    document.documentElement.style.setProperty("--vn-box-opacity", op);
+    document.documentElement.style.setProperty("--vn-font-size", `${fs}px`);
+    setStatus("⚙️ Applied Visual Novel textbox styling");
+  });
+
+  document.getElementById("btnSaveAuthorsNoteSettings").addEventListener("click", async () => {
+    appState = await api("/api/world/update", "POST", {
+      authorsNote: document.getElementById("settingsAuthorsNote").value,
+    });
+    setStatus("✍️ Updated Author's Note");
+    renderAll();
+  });
+}
+
+// ============================================================================
+// Initialization & Top Navbar Bindings
+// ============================================================================
+window.addEventListener("DOMContentLoaded", async () => {
+  appState = await api("/api/state");
+
+  document.getElementById("navBrandHome").addEventListener("click", () => switchView("dashboard"));
+
+  document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchView(btn.getAttribute("data-nav"));
+    });
+  });
+
+  document.getElementById("btnCloseDrawer").addEventListener("click", closeInspectorDrawer);
+
+  document.querySelectorAll(".drawer-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".drawer-tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeDrawerTab = btn.getAttribute("data-dtab");
+      renderInspectorDrawer();
+    });
+  });
+
+  renderAll();
 });

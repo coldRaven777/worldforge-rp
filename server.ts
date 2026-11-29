@@ -108,12 +108,14 @@ export interface WorldSessionState {
   activeThreadsLedger: string[];
   authorsNote: string;
   branchId: string;
+  hasStarted: boolean;
+  lastPlayedAt: string;
   snapshotStore: TurnSnapshotStore;
 }
 
 const sessions = new Map<string, WorldSessionState>();
 
-function initSession(card: WorldCard): WorldSessionState {
+function initSession(card: WorldCard, hasStarted = false): WorldSessionState {
   const clonedCard = structuredClone(card);
   const npcs: NPCCard[] = structuredClone(clonedCard.seed_npcs ?? []).map((npc) => ({
     ...npc,
@@ -134,6 +136,8 @@ function initSession(card: WorldCard): WorldSessionState {
     authorsNote:
       "Maintain strict POV & Agency lock on the protagonist. Render rich sensory detail across sight, sound, touch, temperature, and smell.",
     branchId: "main",
+    hasStarted,
+    lastPlayedAt: new Date().toISOString(),
     snapshotStore,
   };
 
@@ -324,43 +328,57 @@ function generateSvgSceneDataUrl(params: {
   weather: string;
   characters: Array<{ name: string; faceclaim: string; isProtagonist?: boolean }>;
 }): string {
-  const charBadges = params.characters
-    .map(
-      (c, i) => `
-      <g transform="translate(${60 + i * 280}, 250)">
-        <rect width="250" height="110" rx="12" fill="rgba(16, 24, 20, 0.86)" stroke="${
-          c.isProtagonist ? "#10b981" : "#3b82f6"
-        }" stroke-width="2"/>
-        <circle cx="38" cy="55" r="24" fill="${c.isProtagonist ? "#065f46" : "#1e3a8a"}"/>
-        <text x="38" y="61" text-anchor="middle" fill="#ecfdf5" font-family="sans-serif" font-size="16" font-weight="bold">${c.name
-          .split(" ")
-          .map((w) => w[0])
-          .join("")
-          .slice(0, 2)}</text>
-        <text x="76" y="42" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">${c.name.slice(0, 22)}</text>
-        <text x="76" y="64" fill="#34d399" font-family="sans-serif" font-size="11">🎭 ${c.faceclaim.slice(0, 24)}</text>
-        <text x="76" y="84" fill="#94a3b8" font-family="sans-serif" font-size="10">${
-          c.isProtagonist ? "Protagonist (POV Anchor)" : "Present in 3D Scene"
-        }</text>
-      </g>`
-    )
+  const isHogwarts = params.worldName.toLowerCase().includes("hogwarts");
+  const skyGrad = isHogwarts
+    ? `<stop offset="0%" stop-color="#050811"/><stop offset="45%" stop-color="#0d1b2a"/><stop offset="100%" stop-color="#14281d"/>`
+    : `<stop offset="0%" stop-color="#050709"/><stop offset="50%" stop-color="#0b1924"/><stop offset="100%" stop-color="#111d18"/>`;
+
+  const charSprites = params.characters
+    .slice(0, 4)
+    .map((c, idx) => {
+      const total = Math.min(4, params.characters.length);
+      const spacing = 1400 / (total + 1);
+      const x = Math.round(260 + spacing * (idx + 1) - 150);
+      const accent = c.isProtagonist ? "#10b981" : "#60a5fa";
+      return `
+      <g transform="translate(${x}, 310)">
+        <!-- Atmospheric Character Silhouette & Spotlight -->
+        <ellipse cx="150" cy="490" rx="135" ry="26" fill="rgba(0,0,0,0.55)"/>
+        <path d="M90,480 C92,350 110,275 150,275 C190,275 208,350 210,480 Z" fill="rgba(15,23,28,0.92)" stroke="${accent}" stroke-width="1.5" stroke-opacity="0.55"/>
+        <circle cx="150" cy="215" r="46" fill="rgba(18,26,32,0.95)" stroke="${accent}" stroke-width="1.8" stroke-opacity="0.7"/>
+        <!-- Character Nameplate Tag -->
+        <rect x="20" y="500" width="260" height="64" rx="8" fill="rgba(8,9,10,0.82)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+        <text x="150" y="526" text-anchor="middle" fill="#f7f8f8" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="600">${c.name.slice(0, 26)}</text>
+        <text x="150" y="548" text-anchor="middle" fill="${accent}" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="500">Faceclaim: ${c.faceclaim.slice(0, 28)}</text>
+      </g>`;
+    })
     .join("");
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
     <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#091310"/>
-        <stop offset="50%" stop-color="#0f2922"/>
-        <stop offset="100%" stop-color="#090d16"/>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">${skyGrad}</linearGradient>
+      <radialGradient id="glow" cx="0.72" cy="0.22" r="0.55">
+        <stop offset="0%" stop-color="rgba(16, 185, 129, 0.22)"/>
+        <stop offset="55%" stop-color="rgba(59, 130, 246, 0.06)"/>
+        <stop offset="100%" stop-color="rgba(0, 0, 0, 0)"/>
+      </radialGradient>
+      <linearGradient id="vignette" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="rgba(0,0,0,0.55)"/>
+        <stop offset="25%" stop-color="rgba(0,0,0,0.05)"/>
+        <stop offset="68%" stop-color="rgba(0,0,0,0.25)"/>
+        <stop offset="100%" stop-color="rgba(5,7,9,0.95)"/>
       </linearGradient>
     </defs>
-    <rect width="960" height="420" fill="url(#bg)"/>
-    <circle cx="820" cy="90" r="65" fill="rgba(16, 185, 129, 0.14)"/>
-    <rect x="40" y="32" width="880" height="78" rx="10" fill="rgba(9, 15, 13, 0.78)" stroke="rgba(16, 185, 129, 0.35)"/>
-    <text x="64" y="64" fill="#10b981" font-family="sans-serif" font-size="13" font-weight="bold">🎨 3D ATOMIC SCENE RENDER · ${params.worldName.toUpperCase()}</text>
-    <text x="64" y="88" fill="#e2e8f0" font-family="sans-serif" font-size="16" font-weight="bold">📍 ${params.location}   ·   🕛 ${params.datetime}</text>
-    <text x="64" y="145" fill="#94a3b8" font-family="sans-serif" font-size="13">🌤️ Atmosphere &amp; Lighting: ${params.weather.slice(0, 95)}</text>
-    ${charBadges}
+    <rect width="1920" height="1080" fill="url(#sky)"/>
+    <rect width="1920" height="1080" fill="url(#glow)"/>
+    <!-- Architectural Depth Horizon Lines -->
+    <path d="M0,740 L420,620 L960,665 L1480,610 L1920,730 L1920,1080 L0,1080 Z" fill="rgba(7, 11, 14, 0.75)" stroke="rgba(255,255,255,0.05)"/>
+    <line x1="0" y1="790" x2="1920" y2="790" stroke="rgba(16, 185, 129, 0.18)" stroke-width="1"/>
+    <!-- Subtle Atmospheric Light Rays -->
+    <polygon points="1380,0 1580,0 1120,1080 780,1080" fill="rgba(255,255,255,0.025)"/>
+    <polygon points="980,0 1110,0 640,1080 420,1080" fill="rgba(16,185,129,0.025)"/>
+    ${charSprites}
+    <rect width="1920" height="1080" fill="url(#vignette)"/>
   </svg>`;
 
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
@@ -845,6 +863,8 @@ async function runSimulationTurn(params: {
     txt2img_prompt: txt2imgPrompt,
   };
 
+  session.hasStarted = true;
+  session.lastPlayedAt = new Date().toISOString();
   chatHistory.push(turnRecord);
 
   // 9. Save Immutable Turn Snapshot for Swipe / Rollback / Worldline Branching
@@ -888,12 +908,39 @@ function buildClientState(session: WorldSessionState) {
     },
   });
 
+  const initialSceneBanner = generateSvgSceneDataUrl({
+    worldName: session.world.name,
+    location: session.world.tracked_variables.micro_location,
+    datetime: session.world.tracked_variables.ingame_datetime,
+    weather: session.world.tracked_variables.weather,
+    characters: [
+      {
+        name: session.world.protagonist.name,
+        faceclaim: session.world.protagonist.faceclaim,
+        isProtagonist: true,
+      },
+      ...session.npcs
+        .filter((n) => n.location_state.is_present)
+        .map((n) => ({ name: n.name, faceclaim: n.faceclaim })),
+    ],
+  });
+
   return {
     activeWorldId,
+    initialSceneBanner,
     availableWorlds: Array.from(sessions.values()).map((s) => ({
       id: s.world.id,
       name: s.world.name,
       description: s.world.description,
+      protagonistName: s.world.protagonist.name,
+      protagonistFaceclaim: s.world.protagonist.faceclaim,
+      location: `${s.world.tracked_variables.micro_location}, ${s.world.tracked_variables.macro_location}`,
+      ingameDatetime: s.world.tracked_variables.ingame_datetime,
+      turnCount: s.chatHistory.length,
+      npcCount: s.npcs.length,
+      lorebookCount: (s.world.lorebooks || []).length,
+      hasStarted: s.hasStarted,
+      lastPlayedAt: s.lastPlayedAt,
     })),
     world: session.world,
     npcs: session.npcs,
@@ -965,6 +1012,16 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       activeWorldId = targetId;
+      const targetSession = sessions.get(activeWorldId)!;
+      if (body.startCampaign === true) {
+        targetSession.hasStarted = true;
+        targetSession.lastPlayedAt = new Date().toISOString();
+      }
+      if (body.resetCampaign === true) {
+        const freshCard = targetId === worldHogwarts.id ? worldHogwarts : targetId === worldBarreiro.id ? worldBarreiro : targetSession.world;
+        const fresh = initSession(freshCard, Boolean(body.startCampaign ?? false));
+        sessions.set(targetId, fresh);
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(sessions.get(activeWorldId)!)));
       return;
