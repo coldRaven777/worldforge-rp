@@ -339,7 +339,7 @@ let activePromptModalTab = "full"; // "full" | "messages" | "withheld"
 let isTurnInFlight = false;
 let floatingAnCollapsed = false;
 let floatingAnLeft = 18;
-let floatingAnTop = 72;
+let floatingAnTop = 108;
 let editingWorldCardId = null;
 
 function openPromptInspectorModal(tab = "full") {
@@ -1223,14 +1223,14 @@ function renderVisualNovelView(vp) {
             ? `<div class="floating-an-body">
                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                    <label class="field-label" style="margin:0;font-size:10.5px;">Inject @</label>
-                   <select id="selFloatingAnDepth" style="flex:1;padding:3px 6px;font-size:11px;">
-                     <option value="0" ${anDepth === 0 ? "selected" : ""}>Depth 0 (Default — End of Context)</option>
+                   <select id="selFloatingAnDepth" style="flex:1;min-width:0;padding:3px 6px;font-size:11px;">
+                     <option value="0" ${anDepth === 0 ? "selected" : ""}>Depth 0 (End of Context)</option>
                      <option value="1" ${anDepth === 1 ? "selected" : ""}>Depth 1 (1 Turn Back)</option>
                      <option value="2" ${anDepth === 2 ? "selected" : ""}>Depth 2 (2 Turns Back)</option>
                      <option value="4" ${anDepth === 4 ? "selected" : ""}>Depth 4 (4 Turns Back)</option>
-                     <option value="-1" ${anDepth === -1 ? "selected" : ""}>Before Chat History (Slot [5])</option>
+                     <option value="-1" ${anDepth === -1 ? "selected" : ""}>Before Chat History</option>
                    </select>
-                   <button id="btnSaveFloatingAn" class="btn-emerald" style="padding:3px 8px;font-size:11px;">💾 Save</button>
+                   <button id="btnSaveFloatingAn" class="btn-emerald" style="padding:3px 9px;font-size:11px;flex-shrink:0;">💾 Save</button>
                  </div>
                  <textarea id="txtFloatingAn" placeholder="Optional Author's Note / Director steering (empty by default)..." style="flex:1;width:100%;font-size:12px;resize:none;">${appState.authorsNote || ""}</textarea>
                </div>`
