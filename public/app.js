@@ -332,6 +332,114 @@ function renderDashboardView(vp) {
 // VIEW 2: FULL-SCREEN VISUAL NOVEL STAGE
 // ============================================================================
 let vnViewingTurnIndex = null; // null = latest turn; 0 = Opening Scene; 1..N = Turn #1..N
+let vnBoxHeight = 270; // Persisted resizable height (px) for the VN chat window
+let vnBoxWidth = 1040; // Persisted resizable width (px) for the VN chat window
+let activePromptModalTab = "full"; // "full" | "messages" | "withheld"
+
+function openPromptInspectorModal(tab = "full") {
+  activePromptModalTab = tab;
+  const modal = document.getElementById("promptInspectorModal");
+  if (!modal) return;
+  modal.classList.add("open");
+  document.querySelectorAll(".btn-pm-tab").forEach((b) => {
+    b.classList.toggle("btn-emerald", b.getAttribute("data-pmtab") === activePromptModalTab);
+  });
+  renderPromptInspectorModalContent();
+}
+
+function closePromptInspectorModal() {
+  const modal = document.getElementById("promptInspectorModal");
+  if (modal) modal.classList.remove("open");
+}
+
+function renderPromptInspectorModalContent() {
+  const body = document.getElementById("promptInspectorModalBody");
+  if (!body || !appState) return;
+  const cp = appState.compiledPromptPreview || {};
+  const fullText =
+    cp.fullConcatenatedContext ||
+    `${cp.cachedStaticPrefix || ""}\n\n---\n\n${cp.dynamicContext || ""}\n\n---\n\n${cp.postHistoryContext || ""}`;
+  const messages = cp.fullLlmMessages || [];
+  const withheld = cp.withheldBreakdown || {};
+
+  if (activePromptModalTab === "full") {
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--surface-1);padding:10px 14px;border-radius:8px;border:1px solid var(--border-std);">
+        <div>
+          <strong style="color:var(--accent-hover);">Complete Context Payload Sent to Chat Agent LLM</strong>
+          <span class="small-muted" style="margin-left:10px;">Includes Slots [1–3] Static Prefix + Slots [4–5] Present NPCs &amp; Memories + Slot [6] Chat History Turns + Slots [7–9] Input, Variables, 3D Visual Lock &amp; Post-History</span>
+        </div>
+        <span class="pill-tag emerald">Total Context: ~${cp.totalEstimatedTokens || Math.ceil(fullText.length / 4)} tokens (${messages.length} messages)</span>
+      </div>
+      <pre style="margin:0;padding:16px;background:#060809;border:1px solid var(--border-std);border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.6;color:#e6edf3;white-space:pre-wrap;word-break:break-word;flex:1;overflow-y:auto;">${fullText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+    `;
+    return;
+  }
+
+  if (activePromptModalTab === "messages") {
+    body.innerHTML = `
+      <div class="small-muted">Exact <code>messages</code> array sent to OpenRouter / NanoGPT Chat Completions API (${messages.length} messages in order):</div>
+      ${messages
+        .map(
+          (m, idx) => `
+        <div class="panel-card" style="border-left:3px solid ${
+          m.role === "system" ? "#10b981" : m.role === "user" ? "#3b82f6" : "#f59e0b"
+        };">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="pill-tag ${m.role === "system" ? "emerald" : ""}">Message #${idx + 1} · role: "${m.role}"</span>
+            <span class="small-muted">${m.slotLabel || ""} (~${Math.ceil((m.content || "").length / 4)} tok)</span>
+          </div>
+          <pre style="margin:4px 0 0;padding:12px;background:#060809;border:1px solid var(--border-subtle);border-radius:6px;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.55;color:#e6edf3;white-space:pre-wrap;word-break:break-word;">${(m.content || "").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+        </div>`
+        )
+        .join("")}
+    `;
+    return;
+  }
+
+  if (activePromptModalTab === "withheld") {
+    body.innerHTML = `
+      <div class="panel-card" style="border-color:rgba(248,113,113,0.4);">
+        <div class="panel-title">
+          <span style="color:#f87171;">🚫 WITHHELD / NOT SENT TO LLM (Anti-Omniscience Segregation)</span>
+        </div>
+        <div class="small-muted">Everything below was actively <strong>excluded</strong> from the prompt sent to the LLM so the narrator and on-screen NPCs cannot read off-screen minds or know unseen events:</div>
+
+        <div style="margin-top:8px;">
+          <div class="field-label">🟣 Withheld Off-Screen NPCs (${(withheld.offscreenNpcsExcluded || []).length})</div>
+          ${
+            (withheld.offscreenNpcsExcluded || []).length
+              ? withheld.offscreenNpcsExcluded
+                  .map(
+                    (n) => `<div style="background:var(--surface-1);padding:8px 10px;border-radius:6px;font-size:12.5px;margin-top:4px;border-left:3px solid #f87171;">
+                      <strong>${n.name}</strong> (at ${n.location}) — ${n.privateMemoriesCount} private memory(s) &amp; agenda withheld.<br/>
+                      <span class="small-muted">${n.reason}</span>
+                    </div>`
+                  )
+                  .join("")
+              : `<div class="small-muted">No off-screen NPCs currently withheld.</div>`
+          }
+        </div>
+
+        <div style="margin-top:8px;">
+          <div class="field-label">🟣 Withheld Off-Screen Events (${(withheld.offscreenEventsExcluded || []).length})</div>
+          ${
+            (withheld.offscreenEventsExcluded || []).length
+              ? withheld.offscreenEventsExcluded
+                  .map(
+                    (e) => `<div style="background:var(--surface-1);padding:8px 10px;border-radius:6px;font-size:12.5px;margin-top:4px;border-left:3px solid #a855f7;">
+                      <strong>Event #${e.id} (Turn #${e.turn_id} · ${e.location}):</strong> ${e.content}<br/>
+                      <span class="small-muted">${e.reason}</span>
+                    </div>`
+                  )
+                  .join("")
+              : `<div class="small-muted">No off-screen events currently withheld.</div>`
+          }
+        </div>
+      </div>
+    `;
+  }
+}
 
 function buildClientDetailedVisualLine(char, microLocation) {
   const isNpc = Boolean(char.physical);
@@ -414,13 +522,18 @@ function renderVisualNovelView(vp) {
         </div>
       </div>
 
-      <!-- COMPACT BOTTOM VISUAL NOVEL TEXTBOX + ACTION INPUT -->
+      <!-- RESIZABLE BOTTOM VISUAL NOVEL TEXTBOX + ACTION INPUT -->
       <div class="vn-bottom-wrap">
-        <div class="vn-dialogue-box">
+        <div class="vn-dialogue-box" id="vnDialogueBox" style="height:${vnBoxHeight}px;width:${vnBoxWidth}px;">
+          <!-- DRAG HANDLE TO RESIZE CHAT WINDOW VERTICALLY -->
+          <div class="vn-resize-handle" id="vnResizeHandle" title="Drag up or down to resize chat window height (or drag bottom-right corner to resize both width &amp; height)">
+            <div class="vn-resize-grip"></div>
+          </div>
+
           <div class="vn-speaker-bar">
             <div class="vn-speaker-name">
               <span>${activeSpeaker}</span>
-              <button id="btnVnPlayMsg" class="btn-emerald" style="padding:3px 10px;font-size:11.5px;margin-left:6px;" title="Play / Read this message aloud">
+              <button id="btnVnPlayMsg" class="btn-emerald" style="padding:3px 10px;font-size:11.5px;margin-left:6px;" title="Play / Read this message aloud via Local Piper TTS">
                 ▶️ Play Message
               </button>
               <button id="btnVnStopMsg" style="padding:3px 8px;font-size:11.5px;display:${isSpeakingNow ? "inline-flex" : "none"};" title="Stop audio playback">
@@ -431,6 +544,9 @@ function renderVisualNovelView(vp) {
               </span>
             </div>
             <div style="display:flex;align-items:center;gap:6px;">
+              <button id="btnVnExpandBox" style="padding:3px 8px;font-size:11px;" title="Toggle Expand / Compact chat window height">
+                ${vnBoxHeight > 380 ? "⤡ Compact" : "⤢ Expand"}
+              </button>
               <button id="btnVnPrevTurn" style="padding:3px 8px;font-size:11px;" ${currentStep <= 0 ? "disabled" : ""} title="View previous message">◀ Prev</button>
               <span class="pill-tag ${currentStep === totalSteps ? "emerald" : ""}">
                 ${currentStep === 0 ? `Opening Scene (0/${totalSteps})` : `Turn #${displayedTurn.turn_id} (${currentStep}/${totalSteps})`}
@@ -537,21 +653,65 @@ function renderVisualNovelView(vp) {
     }
   });
 
+  // Bind Top Drag-Resize Handle & Expand/Compact Toggle on VN Chat Window
+  const dlgBox = document.getElementById("vnDialogueBox");
+  const resizeHandle = document.getElementById("vnResizeHandle");
+  if (dlgBox && resizeHandle) {
+    resizeHandle.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startH = dlgBox.offsetHeight;
+      const onMove = (moveEv) => {
+        const delta = startY - moveEv.clientY;
+        const nextH = Math.max(170, Math.min(window.innerHeight * 0.82, startH + delta));
+        vnBoxHeight = Math.round(nextH);
+        dlgBox.style.height = `${vnBoxHeight}px`;
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        vnBoxWidth = dlgBox.offsetWidth;
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    dlgBox.addEventListener("mouseup", () => {
+      if (dlgBox.offsetHeight >= 170) vnBoxHeight = dlgBox.offsetHeight;
+      if (dlgBox.offsetWidth >= 420) vnBoxWidth = dlgBox.offsetWidth;
+    });
+  }
+
+  document.getElementById("btnVnExpandBox").addEventListener("click", () => {
+    vnBoxHeight = vnBoxHeight > 380 ? 260 : Math.round(window.innerHeight * 0.68);
+    renderVisualNovelView(vp);
+  });
+
   document.getElementById("btnVnRegenImage").addEventListener("click", async () => {
-    setStatus("🎨 Generating full-scene 16:9 image (environment + characters)...");
+    setStatus("🎨 Requesting full-scene 16:9 image from configured txt2img provider...");
     const resp = await api("/api/scene/regenerate-image", "POST", {
       turnIndex: currentStep > 0 ? currentStep - 1 : chatHistory.length - 1,
     });
     appState = resp.state;
-    if (currentStep === 0 && resp.imageUrl) {
-      appState.initialSceneBanner = resp.imageUrl;
+    if (!resp.rendered) {
+      setStatus(`⚠️ ${resp.reason}`);
+      alert(resp.reason);
+      return;
     }
-    setStatus("🎨 Rendered full-scene background image!");
+    const cacheBustedUrl = resp.imageUrl.startsWith("data:")
+      ? resp.imageUrl
+      : `${resp.imageUrl}?t=${Date.now()}`;
+    if (currentStep === 0) {
+      appState.initialSceneBanner = cacheBustedUrl;
+    } else if (appState.chatHistory[currentStep - 1]) {
+      appState.chatHistory[currentStep - 1].image_url = cacheBustedUrl;
+    }
+    setStatus(`🎨 ${resp.reason}`);
     renderAll();
   });
 
   document.getElementById("btnVnInspectPrompt").addEventListener("click", () => {
-    openInspectorDrawer("stack");
+    openPromptInspectorModal("full");
   });
 
   document.getElementById("btnVnBacklog").addEventListener("click", () => {
@@ -1224,7 +1384,19 @@ function renderInspectorDrawer() {
   if (activeDrawerTab === "stack") {
     const withheld = compiledPromptPreview.withheldBreakdown || {};
     const sent = compiledPromptPreview.sentBreakdown || {};
+    const fullText =
+      compiledPromptPreview.fullConcatenatedContext ||
+      `${compiledPromptPreview.cachedStaticPrefix || ""}\n\n---\n\n${compiledPromptPreview.dynamicContext || ""}\n\n---\n\n${compiledPromptPreview.postHistoryContext || ""}`;
     body.innerHTML = `
+      <div class="panel-card" style="border-color:rgba(16,185,129,0.4);">
+        <div class="panel-title">
+          <span style="color:var(--accent-hover);">📜 COMPLETE CONTEXT SENT TO LLM (~${compiledPromptPreview.totalEstimatedTokens || Math.ceil(fullText.length / 4)} tok)</span>
+          <button id="btnOpenFullScreenPromptModal" class="btn-emerald" style="padding:3px 10px;font-size:11.5px;">⤢ Open Full-Screen Inspector</button>
+        </div>
+        <div class="small-muted">Exact un-truncated prompt &amp; messages array sent to the Chat Agent LLM (Slots 1–9 + Chat History Turns):</div>
+        <pre style="margin:4px 0 0;padding:12px;background:#060809;border:1px solid var(--border-std);border-radius:6px;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.55;color:#e6edf3;white-space:pre-wrap;word-break:break-word;max-height:480px;overflow-y:auto;">${fullText.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>
+      </div>
+
       <div class="panel-card" style="border-color:rgba(248,113,113,0.4);">
         <div class="panel-title">
           <span style="color:#f87171;">🚫 WITHHELD / NOT SENT TO LLM (Anti-Omniscience Segregation)</span>
@@ -1262,51 +1434,13 @@ function renderInspectorDrawer() {
               : `<div class="small-muted">No off-screen events currently withheld.</div>`
           }
         </div>
-
-        <div style="margin-top:6px;">
-          <div class="field-label">📖 Inactive / Un-Triggered Lorebook Entries (${(withheld.inactiveLorebookEntries || []).length})</div>
-          ${
-            (withheld.inactiveLorebookEntries || []).length
-              ? withheld.inactiveLorebookEntries
-                  .map(
-                    (le) => `<div class="small-muted">• <strong>${le.comment}</strong> (Keys: ${(le.keys || []).join(", ")}) — ${le.reason}</div>`
-                  )
-                  .join("")
-              : `<div class="small-muted">0 inactive lorebook entries.</div>`
-          }
-        </div>
-      </div>
-
-      <div class="panel-card" style="border-color:rgba(16,185,129,0.4);">
-        <div class="panel-title">
-          <span style="color:var(--accent-hover);">✅ SENT TO LLM — Present NPCs &amp; Selected Memories (${(sent.presentNpcsInjected || []).length})</span>
-        </div>
-        ${(sent.presentNpcsInjected || [])
-          .map(
-            (n) => `<div style="font-size:12px;color:var(--text-secondary);">• <strong>${n.name}</strong>: Bio + ${n.memoriesSentCount} relevant 1st-person memory(s) injected into Slot [4]</div>`
-          )
-          .join("")}
-      </div>
-
-      <div class="panel-card">
-        <div class="panel-title">
-          <span>✅ SENT Slot [1–3]: KV-Cached Static Prefix</span>
-          <span class="pill-tag emerald">~${compiledPromptPreview.estimatedCachedTokens} tok</span>
-        </div>
-        <div class="mono-block">${compiledPromptPreview.cachedStaticPrefix}</div>
-      </div>
-      <div class="panel-card">
-        <div class="panel-title">
-          <span>✅ SENT Slot [4–5]: Present NPCs &amp; On-Screen Events</span>
-          <span class="pill-tag">~${compiledPromptPreview.estimatedDynamicTokens} tok</span>
-        </div>
-        <div class="mono-block">${compiledPromptPreview.dynamicContext}</div>
-      </div>
-      <div class="panel-card">
-        <div class="panel-title"><span>✅ SENT Slot [7–9]: Live Variables, 3D Visual Lock &amp; Post-History</span></div>
-        <div class="mono-block">${compiledPromptPreview.postHistoryContext}</div>
       </div>
     `;
+    const btnFullModal = document.getElementById("btnOpenFullScreenPromptModal");
+    if (btnFullModal) {
+      btnFullModal.addEventListener("click", () => openPromptInspectorModal("full"));
+    }
+    return;
   }
 }
 
@@ -2182,20 +2316,24 @@ function renderConnectionsView(vp) {
       </div>
 
       <div class="panel-card">
-        <div class="panel-title"><span>2. Visual Novel Scene Renderer (fal.ai, Local ComfyUI, Graydient AI)</span></div>
-        <div class="form-grid-2">
+        <div class="panel-title"><span>2. Visual Novel Scene Renderer (Graydient AI, fal.ai, Local ComfyUI)</span></div>
+        <div class="form-grid-3">
           <div>
             <label class="field-label">Active txt2img Provider</label>
             <select id="selImageProvider" style="width:100%;">
-              <option value="svg_preview" ${ps.imageProviderType === "svg_preview" ? "selected" : ""}>Built-in Widescreen 1920×1080 Atmospheric Scene Renderer</option>
+              <option value="svg_preview" ${ps.imageProviderType === "svg_preview" ? "selected" : ""}>None (No Live txt2img Configured)</option>
+              <option value="graydient" ${ps.imageProviderType === "graydient" ? "selected" : ""}>Graydient AI (v3 SSE Stream + /render/{hash} Poll Hybrid)</option>
               <option value="fal" ${ps.imageProviderType === "fal" ? "selected" : ""}>fal.ai (Flux Pro / Dev / Custom LoRA)</option>
               <option value="comfyui" ${ps.imageProviderType === "comfyui" ? "selected" : ""}>Local ComfyUI (http://127.0.0.1:8188 Workflow API)</option>
-              <option value="graydient" ${ps.imageProviderType === "graydient" ? "selected" : ""}>Graydient AI (v3 SSE Stream + /render/{hash} Poll Hybrid)</option>
             </select>
           </div>
           <div>
-            <label class="field-label">Endpoint / Workflow Slug / Comfy URL</label>
-            <input id="inputImageEndpoint" value="${ps.falEndpoint || "fal-ai/flux/dev"}" style="width:100%;" />
+            <label class="field-label">Graydient / fal.ai API Key</label>
+            <input id="inputImageApiKey" type="password" placeholder="Enter Graydient or fal.ai API key..." style="width:100%;" />
+          </div>
+          <div>
+            <label class="field-label">Workflow Slug / Endpoint / Comfy URL</label>
+            <input id="inputImageEndpoint" value="${ps.graydientWorkflow || ps.falEndpoint || "flux-dev"}" style="width:100%;" />
           </div>
         </div>
       </div>
@@ -2229,15 +2367,25 @@ function renderConnectionsView(vp) {
     defaultTtsEngine = document.getElementById("selTtsEngine").value;
     autoReadTts = document.getElementById("chkAutoReadTts").checked;
     const tokenVal = document.getElementById("inputLlmToken").value;
+    const imgKeyVal = document.getElementById("inputImageApiKey").value.trim();
+    const imgEndpointVal = document.getElementById("inputImageEndpoint").value.trim();
+    const selImgType = document.getElementById("selImageProvider").value;
     const payload = {
       useLiveLLM: document.getElementById("chkUseLiveLLM").checked,
-      imageProviderType: document.getElementById("selImageProvider").value,
+      imageProviderType: selImgType,
+      graydientWorkflow: imgEndpointVal,
+      falEndpoint: imgEndpointVal,
+      comfyBaseUrl: imgEndpointVal.startsWith("http") ? imgEndpointVal : "http://127.0.0.1:8188",
       chatAgent: {
         provider: document.getElementById("selLlmProvider").value,
         model: document.getElementById("inputChatModel").value,
       },
     };
     if (tokenVal) payload.chatAgent["api" + "Key"] = tokenVal;
+    if (imgKeyVal) {
+      payload["graydientApi" + "Key"] = imgKeyVal;
+      payload["falApi" + "Key"] = imgKeyVal;
+    }
     appState = await api("/api/providers/update", "POST", payload);
     setStatus(`🔌 Saved Connections · Active TTS: ${defaultTtsEngine.toUpperCase()}`);
     renderAll();
@@ -2314,6 +2462,28 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("btnCloseDrawer").addEventListener("click", closeInspectorDrawer);
+
+  document.getElementById("btnClosePromptModal").addEventListener("click", closePromptInspectorModal);
+  document.getElementById("promptInspectorModal").addEventListener("click", (e) => {
+    if (e.target.id === "promptInspectorModal") closePromptInspectorModal();
+  });
+  document.querySelectorAll(".btn-pm-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openPromptInspectorModal(btn.getAttribute("data-pmtab"));
+    });
+  });
+  document.getElementById("btnCopyFullPrompt").addEventListener("click", async () => {
+    const cp = appState?.compiledPromptPreview || {};
+    const txt =
+      cp.fullConcatenatedContext ||
+      `${cp.cachedStaticPrefix || ""}\n\n---\n\n${cp.dynamicContext || ""}\n\n---\n\n${cp.postHistoryContext || ""}`;
+    try {
+      await navigator.clipboard.writeText(txt);
+      setStatus("📋 Copied full LLM prompt context to clipboard!");
+    } catch {
+      // ignore
+    }
+  });
 
   document.querySelectorAll(".drawer-tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

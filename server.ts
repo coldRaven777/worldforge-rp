@@ -1277,6 +1277,49 @@ function buildClientState(session: WorldSessionState) {
     characterVisualDescriptions[npc.id] = formatCharacterVisualLine(npc);
   }
 
+  const latestTurn = session.chatHistory.at(-1);
+  const historyForLlm = latestTurn
+    ? session.chatHistory.slice(-11, -1)
+    : session.chatHistory.slice(-10);
+  const activeUserInput = latestTurn?.user_input || "<Awaiting Player Action>";
+
+  const fullLlmMessages = [
+    {
+      role: "system",
+      slotLabel: "Slots [1–3] · System Prompt + World Card + Constant Lorebooks + Macro Story Summary (KV-Cached)",
+      content: compiledStack.cachedStaticPrefix,
+    },
+    {
+      role: "system",
+      slotLabel: "Slots [4–5] · Present NPCs (Bio + Segregated 1st-Person Memories + Latest Diary) + Recent On-Screen Events",
+      content: compiledStack.dynamicContext,
+    },
+    ...historyForLlm.flatMap((t) => [
+      {
+        role: "user",
+        slotLabel: `Slot [6] · Chat History Turn #${t.turn_id} (Player Input)`,
+        content: t.user_input,
+      },
+      {
+        role: "assistant",
+        slotLabel: `Slot [6] · Chat History Turn #${t.turn_id} (Narrator Response)`,
+        content: t.assistant_prose,
+      },
+    ]),
+    {
+      role: "user",
+      slotLabel: `Slots [7–9] · Current Player Input (${latestTurn ? `Turn #${latestTurn.turn_id}` : "Next Turn"}) + Author's Note + Depth Lorebooks + Tracked Variables + 3D Scene & Character Visual Lock + Post-History Instructions`,
+      content: `${activeUserInput}\n\n---\n\n${compiledStack.postHistoryContext}\n\nIMPORTANT: Output ONLY the immersive third-person limited narrative prose and NPC dialogue for this turn. Do NOT output <details> blocks or meta-tags in the visible response (our dedicated Visual and Variable agents handle state extraction separately).`,
+    },
+  ];
+
+  const fullConcatenatedContext = fullLlmMessages
+    .map(
+      (m, idx) =>
+        `================================================================================\nMESSAGE #${idx + 1} [role: ${m.role.toUpperCase()}] — ${m.slotLabel}\n================================================================================\n${m.content}`
+    )
+    .join("\n\n");
+
   return {
     activeWorldId,
     activeLorebookId,
@@ -1308,9 +1351,14 @@ function buildClientState(session: WorldSessionState) {
     providerSettings: {
       ...providerSettings,
       chatAgent: { ...providerSettings.chatAgent, apiKey: providerSettings.chatAgent.apiKey ? "•••SET•••" : "" },
+      falApiKey: providerSettings.falApiKey ? "•••SET•••" : "",
+      graydientApiKey: providerSettings.graydientApiKey ? "•••SET•••" : "",
     },
     voicePresets: DEFAULT_VOICE_PRESETS,
     compiledPromptPreview: {
+      fullLlmMessages,
+      fullConcatenatedContext,
+      totalEstimatedTokens: Math.ceil(fullConcatenatedContext.length / 4),
       cachedStaticPrefix: compiledStack.cachedStaticPrefix,
       dynamicContext: compiledStack.dynamicContext,
       postHistoryContext: compiledStack.postHistoryContext,
@@ -2254,6 +2302,43 @@ Read the World Description, Rules, and Opening First Message, and extract the st
 
     if (req.method === "POST" && url.pathname === "/api/scene/regenerate-image") {
       const body = await readBody(req);
+      if (providerSettings.imageProviderType === "svg_preview") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            rendered: false,
+            reason:
+              "No txt2img provider selected yet! Open '🔌 API & Voices' in the top navbar, choose Graydient AI, fal.ai, or Local ComfyUI, and enter your API key / workflow.",
+            state: buildClientState(session),
+          })
+        );
+        return;
+      }
+      if (providerSettings.imageProviderType === "graydient" && !providerSettings.graydientApiKey) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            rendered: false,
+            reason:
+              "Graydient AI is selected, but no Graydient API Key is set! Open '🔌 API & Voices' to enter your Graydient API key.",
+            state: buildClientState(session),
+          })
+        );
+        return;
+      }
+      if (providerSettings.imageProviderType === "fal" && !providerSettings.falApiKey) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            rendered: false,
+            reason:
+              "fal.ai is selected, but no fal.ai API Key is set! Open '🔌 API & Voices' to enter your fal.ai API key.",
+            state: buildClientState(session),
+          })
+        );
+        return;
+      }
+
       const targetTurnIdx =
         typeof body.turnIndex === "number"
           ? body.turnIndex
@@ -2277,14 +2362,19 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         characters: [],
       });
       const newImageUrl = await generateLiveSceneImageOnTheFly(promptToRender, fallbackSvg);
-      if (targetTurn) {
+      const actuallyRendered = newImageUrl !== fallbackSvg;
+      if (actuallyRendered && targetTurn) {
         targetTurn.image_url = newImageUrl;
         targetTurn.txt2img_prompt = promptToRender;
+        saveUserStoreToDisk();
       }
-      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
+          rendered: actuallyRendered,
+          reason: actuallyRendered
+            ? `Rendered via ${providerSettings.imageProviderType}`
+            : `Failed to reach ${providerSettings.imageProviderType} — check your API key or ComfyUI server in 🔌 API & Voices.`,
           imageUrl: newImageUrl,
           txt2imgPrompt: promptToRender,
           state: buildClientState(session),
