@@ -106,7 +106,13 @@ const DEFAULT_VARIABLE_DEFINITIONS: WorldCard["variable_definitions"] = [
 const lorebookLibrary = new Map<string, SillyTavernLorebook & { id: string }>();
 let activeLorebookId: string = "";
 
+// Standalone Reusable World Cards Library (Templates separate from Chat Sessions!)
+const worldCardsLibrary = new Map<string, WorldCard>();
+
 export interface WorldSessionState {
+  sessionId: string;
+  worldCardId: string;
+  chatTitle: string;
   world: WorldCard;
   npcs: NPCCard[];
   events: WorldEvent[];
@@ -114,6 +120,7 @@ export interface WorldSessionState {
   macroStorySummary: string;
   activeThreadsLedger: string[];
   authorsNote: string;
+  authorsNoteDepth: number;
   branchId: string;
   hasStarted: boolean;
   lastPlayedAt: string;
@@ -134,6 +141,8 @@ function createBlankWorldTemplate(): WorldCard {
       id: "char_protagonist",
       name: "Protagonist",
       pov_anchor: "the protagonist",
+      description: "",
+      personality: "",
       age: 18,
       gender: "female",
       ethnicity: "European",
@@ -144,6 +153,9 @@ function createBlankWorldTemplate(): WorldCard {
       distinguishing_marks: "none",
       garments: [],
       accessories: [],
+      unconsolidated_event_ids: [],
+      memories: [],
+      diary_entries: [],
     },
     tracked_variables: {
       ingame_datetime: "31-07-1991, 23:55",
@@ -178,8 +190,186 @@ function createBlankWorldTemplate(): WorldCard {
   };
 }
 
-function initSession(card: WorldCard, hasStarted = false): WorldSessionState {
+/**
+ * Ensures there are at least 4–5 distinct off-screen locations with strictly off-screen NPCs
+ * (`is_present: false` and `current_location !== world.tracked_variables.micro_location`)
+ * so the Multi-Location Off-Screen Simulator can simulate 4–5 active world locations every turn.
+ */
+function ensureOffscreenWorldLocationsAndActors(world: WorldCard, npcs: NPCCard[]): void {
+  const onScreenLoc = (world.tracked_variables.micro_location || "").toLowerCase().trim();
+  // Enforce anti-omnipresence: any NPC marked is_present: false MUST NOT be at the protagonist's micro_location
+  for (const n of npcs) {
+    if (!n.location_state.is_present && n.location_state.current_location.toLowerCase().trim() === onScreenLoc) {
+      n.location_state.current_location = `${world.tracked_variables.macro_location} — Remote District`;
+    }
+  }
+
+  const isWizarding =
+    world.name.toLowerCase().includes("wizard") ||
+    world.name.toLowerCase().includes("potter") ||
+    world.description.toLowerCase().includes("hogwarts");
+
+  const defaultOffscreenPool: Array<Partial<NPCCard> & { name: string; location: string; agenda: string; bio: string; voice: string; faceclaim: string; age: number; gender: string }> = isWizarding
+    ? [
+        {
+          name: "Albus Dumbledore",
+          age: 110,
+          gender: "male",
+          faceclaim: "Richard Harris",
+          location: "Hogwarts Castle — Headmaster's Office",
+          bio: "Headmaster of Hogwarts School of Witchcraft and Wizardry who dispatched Hagrid to deliver Caroline Potter's letter.",
+          voice: "Calm, measured, grandfatherly cadence with quiet gravity",
+          agenda: "Monitor Hagrid's mission to retrieve Caroline Potter and fortify Hogwarts' protections around the Philosopher's Stone.",
+        },
+        {
+          name: "Quirinus Quirrell",
+          age: 28,
+          gender: "male",
+          faceclaim: "Ian Hart",
+          location: "The Leaky Cauldron — Room 11 (London)",
+          bio: "Nervous Defense Against the Dark Arts professor secretly hosting a weakened dark spirit beneath his purple turban.",
+          voice: "Rapid, anxious stammer ('P-please, I m-must...')",
+          agenda: "Reconnoiter Gringotts Vault 713's goblin wards before Dumbledore moves the package.",
+        },
+        {
+          name: "Minerva McGonagall",
+          age: 56,
+          gender: "female",
+          faceclaim: "Maggie Smith",
+          location: "Hogwarts Castle — Deputy Headmistress's Study",
+          bio: "Stern, principled Deputy Headmistress of Hogwarts and Head of Gryffindor House.",
+          voice: "Crisp, clipped Scottish brogue; formal and no-nonsense",
+          agenda: "Coordinate the 1991 first-year enrollment scrolls and verify Caroline Potter's safe extraction from the Dursleys.",
+        },
+        {
+          name: "Severus Snape",
+          age: 31,
+          gender: "male",
+          faceclaim: "Alan Rickman",
+          location: "Hogwarts Dungeons — Potions Master's Chambers",
+          bio: "Potions Master at Hogwarts with a bitter history with James Potter and a fiercely guarded vow to protect Lily's child.",
+          voice: "Low, silky, sneering baritone with deliberate pauses",
+          agenda: "Brew the protective draughts for the third-floor corridor and watch Quirrell's suspicious nocturnal movements.",
+        },
+        {
+          name: "Griphook",
+          age: 48,
+          gender: "male",
+          faceclaim: "Warwick Davis",
+          location: "Diagon Alley — Gringotts Wizarding Bank (Lower Vaults)",
+          bio: "Senior vault keeper at Gringotts Wizarding Bank overseeing high-security subterranean vaults.",
+          voice: "Sharp, raspy, businesslike cadence",
+          agenda: "Tighten goblin patrols around High-Security Vault 713 following rumors of an impending break-in.",
+        },
+      ]
+    : [
+        {
+          name: "Director Marcus Vance",
+          age: 46,
+          gender: "male",
+          faceclaim: "Mads Mikkelsen",
+          location: `${world.tracked_variables.macro_location} — Central Command Office`,
+          bio: "Regional power broker monitoring factions across the city.",
+          voice: "Cool, clipped baritone",
+          agenda: "Consolidate leverage over local operations before rival factions intervene.",
+        },
+        {
+          name: "Elena Rostova",
+          age: 29,
+          gender: "female",
+          faceclaim: "Jodie Comer",
+          location: `${world.tracked_variables.macro_location} — Old Quarter Safe House`,
+          bio: "Independent intelligence courier operating in the shadows.",
+          voice: "Dry, quick-witted cadence",
+          agenda: "Decrypt intercepted dispatches and secure an exit route.",
+        },
+        {
+          name: "Inspector Arthur Pendelton",
+          age: 52,
+          gender: "male",
+          faceclaim: "Gary Oldman",
+          location: `${world.tracked_variables.macro_location} — Precinct Archives`,
+          bio: "Veteran investigator piecing together recent disturbances.",
+          voice: "Gravelly, world-weary tone",
+          agenda: "Cross-reference witness statements from the night's incidents.",
+        },
+        {
+          name: "Victor Thorne",
+          age: 38,
+          gender: "male",
+          faceclaim: "Cillian Murphy",
+          location: `${world.tracked_variables.macro_location} — Waterfront Warehouse 4`,
+          bio: "Logistics fixer managing nocturnal shipments.",
+          voice: "Quiet, intense whisper",
+          agenda: "Move sensitive cargo before dawn patrols arrive.",
+        },
+      ];
+
+  for (const candidate of defaultOffscreenPool) {
+    const offscreenLocations = new Set(
+      npcs.filter((n) => !n.location_state.is_present).map((n) => n.location_state.current_location)
+    );
+    if (offscreenLocations.size >= 5) break;
+    const exists = npcs.some((n) => n.name.toLowerCase() === candidate.name.toLowerCase());
+    if (!exists) {
+      const spawned: NPCCard = {
+        id: `npc_${candidate.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        name: candidate.name,
+        age: candidate.age,
+        gender: candidate.gender,
+        ethnicity: "white British",
+        faceclaim: candidate.faceclaim,
+        is_minor: candidate.age < 18,
+        physical: {
+          height_build: "distinctive build",
+          hair: "natural styled hair",
+          eyes: "piercing eyes",
+          facial_features: "distinctive features",
+          distinguishing_marks: "none",
+        },
+        visual_state: {
+          garments: ["dark tailored wool robes (size L, regular fit, solid wool)"],
+          accessories: ["wooden wand held at side"],
+          current_position: `at ${candidate.location}`,
+        },
+        psychology: {
+          bio: candidate.bio,
+          personality: "Focused, autonomous, driven by personal convictions",
+          voice_and_tics: candidate.voice,
+          likes: [],
+          dislikes: [],
+          fears: [],
+          private_agenda: candidate.agenda,
+          agenda_progress_steps: [],
+        },
+        location_state: {
+          current_location: candidate.location,
+          is_present: false,
+          current_activity: candidate.agenda,
+        },
+        unconsolidated_event_ids: [],
+        memories: [],
+        diary_entries: [],
+        core_memory_summary: [],
+      };
+      spawned.voice_config = resolveNpcVoiceConfig(spawned);
+      npcs.push(spawned);
+    }
+  }
+}
+
+function initSession(
+  card: WorldCard,
+  hasStarted = false,
+  customSessionId?: string,
+  customChatTitle?: string
+): WorldSessionState {
   const clonedCard = structuredClone(card);
+  if (!clonedCard.protagonist.memories) clonedCard.protagonist.memories = [];
+  if (!clonedCard.protagonist.diary_entries) clonedCard.protagonist.diary_entries = [];
+  if (!clonedCard.protagonist.unconsolidated_event_ids) {
+    clonedCard.protagonist.unconsolidated_event_ids = [];
+  }
   const npcs: NPCCard[] = structuredClone(clonedCard.seed_npcs ?? []).map((npc) => ({
     ...npc,
     voice_config: resolveNpcVoiceConfig(npc),
@@ -188,16 +378,22 @@ function initSession(card: WorldCard, hasStarted = false): WorldSessionState {
     agenda_progress_steps: npc.psychology.agenda_progress_steps ?? [],
   }));
 
+  ensureOffscreenWorldLocationsAndActors(clonedCard, npcs);
+
   const snapshotStore = new TurnSnapshotStore();
+  const sessId = customSessionId || clonedCard.id;
   const state: WorldSessionState = {
+    sessionId: sessId,
+    worldCardId: card.id,
+    chatTitle: customChatTitle || `${clonedCard.name} — Main Run`,
     world: clonedCard,
     npcs,
     events: [],
     chatHistory: [],
     macroStorySummary: `Simulation initialized in ${clonedCard.name}.`,
     activeThreadsLedger: npcs.map((n) => `${n.name}: ${n.psychology.private_agenda}`),
-    authorsNote:
-      "Maintain strict POV & Agency lock on the protagonist. Render rich sensory detail across sight, sound, touch, temperature, and smell.",
+    authorsNote: "",
+    authorsNoteDepth: 0,
     branchId: "main",
     hasStarted,
     lastPlayedAt: new Date().toISOString(),
@@ -245,83 +441,6 @@ const USER_STORE_PATH = path.join(__dirname, "data", "user-store.json");
 let activeWorldId = "";
 let fallbackSession = initSession(createBlankWorldTemplate(), false);
 
-function loadUserStoreFromDisk(): void {
-  if (process.env.WF_CLEAN_BOOT_TEST === "1") return;
-  try {
-    if (!fs.existsSync(USER_STORE_PATH)) return;
-    const raw = JSON.parse(fs.readFileSync(USER_STORE_PATH, "utf8"));
-    if (Array.isArray(raw.lorebooks)) {
-      for (const lb of raw.lorebooks) {
-        if (lb && lb.id) lorebookLibrary.set(lb.id, lb);
-      }
-    }
-    if (typeof raw.activeLorebookId === "string") {
-      activeLorebookId = raw.activeLorebookId;
-    }
-    if (Array.isArray(raw.worlds)) {
-      for (const wItem of raw.worlds) {
-        if (!wItem || !wItem.world || !wItem.world.id) continue;
-        const sess = initSession(wItem.world, Boolean(wItem.hasStarted));
-        sess.npcs = Array.isArray(wItem.npcs)
-          ? wItem.npcs.map((npc: NPCCard) => ({
-              ...npc,
-              voice_config: resolveNpcVoiceConfig(npc),
-              diary_entries: npc.diary_entries ?? [],
-              core_memory_summary: npc.core_memory_summary ?? [],
-              agenda_progress_steps: npc.psychology?.agenda_progress_steps ?? [],
-            }))
-          : sess.npcs;
-        sess.events = Array.isArray(wItem.events) ? wItem.events : [];
-        sess.chatHistory = Array.isArray(wItem.chatHistory) ? wItem.chatHistory : [];
-        sess.macroStorySummary = wItem.macroStorySummary || sess.macroStorySummary;
-        sess.activeThreadsLedger = Array.isArray(wItem.activeThreadsLedger)
-          ? wItem.activeThreadsLedger
-          : sess.activeThreadsLedger;
-        sess.authorsNote = wItem.authorsNote || sess.authorsNote;
-        sess.lastPlayedAt = wItem.lastPlayedAt || sess.lastPlayedAt;
-        sessions.set(wItem.world.id, sess);
-      }
-    }
-    if (typeof raw.activeWorldId === "string" && sessions.has(raw.activeWorldId)) {
-      activeWorldId = raw.activeWorldId;
-    } else if (sessions.size > 0) {
-      activeWorldId = Array.from(sessions.keys())[0];
-    }
-  } catch (err) {
-    console.error("Failed to load data/user-store.json:", err);
-  }
-}
-
-function saveUserStoreToDisk(): void {
-  if (process.env.WF_CLEAN_BOOT_TEST === "1") return;
-  try {
-    const dir = path.dirname(USER_STORE_PATH);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const payload = {
-      activeWorldId,
-      activeLorebookId,
-      lorebooks: Array.from(lorebookLibrary.values()),
-      worlds: Array.from(sessions.values()).map((s) => ({
-        hasStarted: s.hasStarted,
-        lastPlayedAt: s.lastPlayedAt,
-        macroStorySummary: s.macroStorySummary,
-        activeThreadsLedger: s.activeThreadsLedger,
-        authorsNote: s.authorsNote,
-        branchId: s.branchId,
-        chatHistory: s.chatHistory,
-        events: s.events,
-        npcs: s.npcs,
-        world: s.world,
-      })),
-    };
-    fs.writeFileSync(USER_STORE_PATH, JSON.stringify(payload, null, 2), "utf8");
-  } catch (err) {
-    console.error("Failed to save data/user-store.json:", err);
-  }
-}
-
-loadUserStoreFromDisk();
-
 let editablePrompts = {
   systemPrompt: defaultSystemPrompt,
   postHistoryPrompt: defaultPostHistoryPrompt,
@@ -367,6 +486,177 @@ let providerSettings: {
   graydientApiKey: process.env.GRAYDIENT_API_KEY ?? "",
   graydientWorkflow: "flux-dev",
 };
+
+const LEGACY_DEFAULT_AUTHORS_NOTE =
+  "Maintain strict POV & Agency lock on the protagonist. Render rich sensory detail across sight, sound, touch, temperature, and smell.";
+
+function loadUserStoreFromDisk(): void {
+  if (process.env.WF_CLEAN_BOOT_TEST === "1") return;
+  try {
+    if (!fs.existsSync(USER_STORE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(USER_STORE_PATH, "utf8"));
+    if (raw.providerSettings && typeof raw.providerSettings === "object") {
+      const ps = raw.providerSettings;
+      if (typeof ps.imageProviderType === "string") {
+        providerSettings.imageProviderType = ps.imageProviderType;
+      }
+      if (typeof ps.graydientApiKey === "string" && ps.graydientApiKey.trim()) {
+        providerSettings.graydientApiKey = ps.graydientApiKey.trim();
+      }
+      if (typeof ps.graydientWorkflow === "string" && ps.graydientWorkflow.trim()) {
+        providerSettings.graydientWorkflow = ps.graydientWorkflow.trim();
+      }
+      if (typeof ps.falApiKey === "string" && ps.falApiKey.trim()) {
+        providerSettings.falApiKey = ps.falApiKey.trim();
+      }
+      if (typeof ps.falEndpoint === "string" && ps.falEndpoint.trim()) {
+        providerSettings.falEndpoint = ps.falEndpoint.trim();
+      }
+      if (typeof ps.comfyBaseUrl === "string" && ps.comfyBaseUrl.trim()) {
+        providerSettings.comfyBaseUrl = ps.comfyBaseUrl.trim();
+      }
+      if (ps.chatAgent && typeof ps.chatAgent === "object") {
+        if (typeof ps.chatAgent.provider === "string") {
+          providerSettings.chatAgent.provider = ps.chatAgent.provider;
+        }
+        if (typeof ps.chatAgent.model === "string" && ps.chatAgent.model.trim()) {
+          providerSettings.chatAgent.model = ps.chatAgent.model.trim();
+        }
+        if (typeof ps.chatAgent.apiKey === "string" && ps.chatAgent.apiKey.trim()) {
+          providerSettings.chatAgent.apiKey = ps.chatAgent.apiKey.trim();
+          providerSettings.utilityAgent.apiKey = ps.chatAgent.apiKey.trim();
+        }
+      }
+    }
+    if (Array.isArray(raw.lorebooks)) {
+      for (const lb of raw.lorebooks) {
+        if (lb && lb.id) lorebookLibrary.set(lb.id, lb);
+      }
+    }
+    if (typeof raw.activeLorebookId === "string") {
+      activeLorebookId = raw.activeLorebookId;
+    }
+    if (Array.isArray(raw.worldCards)) {
+      for (const wc of raw.worldCards) {
+        if (wc && wc.id) worldCardsLibrary.set(wc.id, structuredClone(wc));
+      }
+    }
+    if (Array.isArray(raw.worlds)) {
+      for (const wItem of raw.worlds) {
+        if (!wItem || !wItem.world || !wItem.world.id) continue;
+        const cardId = String(wItem.worldCardId || wItem.world.id.replace(/^chat_\d+_/, ""));
+        if (!worldCardsLibrary.has(cardId)) {
+          const cleanBlueprint = structuredClone(wItem.world);
+          cleanBlueprint.id = cardId;
+          cleanBlueprint.name = cleanBlueprint.name.replace(/\s*\[(?:New Run|Run|Branch).*?\]$/i, "");
+          if (!cleanBlueprint.protagonist.description) {
+            cleanBlueprint.protagonist.description =
+              cleanBlueprint.name.toLowerCase().includes("potter")
+                ? "11-year-old orphan raised by her abusive Muggle aunt and uncle (Petunia and Vernon Dursley), unaware until midnight on her eleventh birthday that she is the famous Girl Who Lived in the wizarding world."
+                : `${cleanBlueprint.protagonist.name} navigating ${cleanBlueprint.name}.`;
+          }
+          if (!cleanBlueprint.protagonist.personality) {
+            cleanBlueprint.protagonist.personality =
+              cleanBlueprint.name.toLowerCase().includes("potter")
+                ? "Observant, cautious from years of neglect, quietly resilient, curious, and quick on her feet when cornered."
+                : "Observant, adaptable, and self-determined.";
+          }
+          worldCardsLibrary.set(cardId, cleanBlueprint);
+        }
+        const sessId = String(wItem.sessionId || wItem.world.id);
+        const sess = initSession(
+          wItem.world,
+          Boolean(wItem.hasStarted),
+          sessId,
+          wItem.chatTitle || `${wItem.world.name} — Chat #1`
+        );
+        sess.worldCardId = cardId;
+        if (!sess.world.protagonist.description) {
+          sess.world.protagonist.description = worldCardsLibrary.get(cardId)?.protagonist.description || "";
+        }
+        if (!sess.world.protagonist.personality) {
+          sess.world.protagonist.personality = worldCardsLibrary.get(cardId)?.protagonist.personality || "";
+        }
+        sess.npcs = Array.isArray(wItem.npcs)
+          ? wItem.npcs.map((npc: NPCCard) => ({
+              ...npc,
+              voice_config: resolveNpcVoiceConfig(npc),
+              diary_entries: npc.diary_entries ?? [],
+              core_memory_summary: npc.core_memory_summary ?? [],
+              agenda_progress_steps: npc.psychology?.agenda_progress_steps ?? [],
+            }))
+          : sess.npcs;
+        ensureOffscreenWorldLocationsAndActors(sess.world, sess.npcs);
+        sess.events = Array.isArray(wItem.events) ? wItem.events : [];
+        sess.chatHistory = Array.isArray(wItem.chatHistory) ? wItem.chatHistory : [];
+        sess.macroStorySummary = wItem.macroStorySummary || sess.macroStorySummary;
+        sess.activeThreadsLedger = Array.isArray(wItem.activeThreadsLedger)
+          ? wItem.activeThreadsLedger
+          : sess.activeThreadsLedger;
+        const loadedAn = typeof wItem.authorsNote === "string" ? wItem.authorsNote : "";
+        sess.authorsNote = loadedAn === LEGACY_DEFAULT_AUTHORS_NOTE ? "" : loadedAn;
+        sess.authorsNoteDepth =
+          typeof wItem.authorsNoteDepth === "number" ? wItem.authorsNoteDepth : 0;
+        sess.lastPlayedAt = wItem.lastPlayedAt || sess.lastPlayedAt;
+        sessions.set(sessId, sess);
+      }
+    }
+    if (typeof raw.activeWorldId === "string" && sessions.has(raw.activeWorldId)) {
+      activeWorldId = raw.activeWorldId;
+    } else if (sessions.size > 0) {
+      activeWorldId = Array.from(sessions.keys())[0];
+    }
+  } catch (err) {
+    console.error("Failed to load data/user-store.json:", err);
+  }
+}
+
+function saveUserStoreToDisk(): void {
+  if (process.env.WF_CLEAN_BOOT_TEST === "1") return;
+  try {
+    const dir = path.dirname(USER_STORE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const payload = {
+      activeWorldId,
+      activeLorebookId,
+      providerSettings: {
+        imageProviderType: providerSettings.imageProviderType,
+        graydientApiKey: providerSettings.graydientApiKey,
+        graydientWorkflow: providerSettings.graydientWorkflow,
+        falApiKey: providerSettings.falApiKey,
+        falEndpoint: providerSettings.falEndpoint,
+        comfyBaseUrl: providerSettings.comfyBaseUrl,
+        chatAgent: {
+          provider: providerSettings.chatAgent.provider,
+          model: providerSettings.chatAgent.model,
+        },
+      },
+      lorebooks: Array.from(lorebookLibrary.values()),
+      worldCards: Array.from(worldCardsLibrary.values()),
+      worlds: Array.from(sessions.values()).map((s) => ({
+        sessionId: s.sessionId,
+        worldCardId: s.worldCardId,
+        chatTitle: s.chatTitle,
+        hasStarted: s.hasStarted,
+        lastPlayedAt: s.lastPlayedAt,
+        macroStorySummary: s.macroStorySummary,
+        activeThreadsLedger: s.activeThreadsLedger,
+        authorsNote: s.authorsNote,
+        authorsNoteDepth: s.authorsNoteDepth ?? 0,
+        branchId: s.branchId,
+        chatHistory: s.chatHistory,
+        events: s.events,
+        npcs: s.npcs,
+        world: s.world,
+      })),
+    };
+    fs.writeFileSync(USER_STORE_PATH, JSON.stringify(payload, null, 2), "utf8");
+  } catch (err) {
+    console.error("Failed to save data/user-store.json:", err);
+  }
+}
+
+loadUserStoreFromDisk();
 
 // ============================================================================
 // Helper: Realistic Date/Time & Action Cost Calculator
@@ -454,27 +744,28 @@ function calculateRealisticActionCost(userInput: string): {
       elapsedMinutes += 60;
       slept = true;
     } else if (/\b(eat|breakfast|lunch|dinner|feast|snack|drink tea|drink coffee|bifana)\b/.test(low)) {
-      elapsedMinutes += 20;
+      elapsedMinutes += 15;
       ateFood = true;
     } else if (/\b(piss|pee|urinate|toilet|bathroom|restroom|relieve)\b/.test(low)) {
-      elapsedMinutes += 10;
+      elapsedMinutes += 4;
       usedToilet = true;
     } else if (/\b(shower|bath|bathe|wash up)\b/.test(low)) {
-      elapsedMinutes += 25;
+      elapsedMinutes += 15;
       bathed = true;
     } else if (/\b(class|study|code|compile|build|assemble|work|library)\b/.test(low)) {
-      elapsedMinutes += 45;
+      elapsedMinutes += 30;
     } else if (/\b(walk|go to|head to|drive|ferry|corridor|great hall|docks|apartment)\b/.test(low)) {
-      elapsedMinutes += 15;
+      elapsedMinutes += 4;
       exercisedOrWalked = true;
     } else {
-      elapsedMinutes += 10;
+      // Normal conversation line, looking, hiding, or quick physical beat takes only 1-2 minutes!
+      elapsedMinutes += 2;
     }
   }
 
   return {
     beats,
-    elapsedMinutes: Math.max(10, elapsedMinutes),
+    elapsedMinutes: Math.max(1, Math.min(480, elapsedMinutes)),
     ateFood,
     usedToilet,
     bathed,
@@ -696,6 +987,7 @@ async function runSimulationTurn(params: {
     macroStorySummary: session.macroStorySummary,
     activeThreadsLedger: session.activeThreadsLedger,
     authorsNote: session.authorsNote,
+    authorsNoteDepth: session.authorsNoteDepth ?? 0,
     currentUserInput: userInput,
   };
 
@@ -742,14 +1034,28 @@ async function runSimulationTurn(params: {
     v
   );
 
+  // Ensure 4–5 distinct off-screen locations exist before simulating the turn
+  ensureOffscreenWorldLocationsAndActors(world, npcs);
+
   // 4. Generate Prose (Live LLM if configured, else Rich Deterministic Simulation Engine)
   const presentNpcs = npcs.filter((n) => n.location_state.is_present);
   const offscreenNpcs = npcs.filter((n) => !n.location_state.is_present);
 
+  // Group strictly off-screen NPCs by their off-screen location (4–5 locations per turn)
+  const offscreenLocationGroups = new Map<string, NPCCard[]>();
+  for (const n of offscreenNpcs) {
+    const loc = n.location_state.current_location || `${world.tracked_variables.macro_location} — Remote`;
+    if (loc.toLowerCase().trim() === world.tracked_variables.micro_location.toLowerCase().trim()) continue;
+    const grp = offscreenLocationGroups.get(loc) || [];
+    grp.push(n);
+    offscreenLocationGroups.set(loc, grp);
+  }
+  const activeOffscreenLocations = Array.from(offscreenLocationGroups.entries()).slice(0, 5);
+
   let assistantProse = "";
   let extractedOnscreenSummary = "";
   let extractedWitnessIds: string[] | null = null;
-  let extractedOffscreenSummary = "";
+  let extractedOffscreenByLocation: Array<{ location: string; event_summary: string; npc_ids?: string[] }> = [];
 
   if (providerSettings.useLiveLLM && providerSettings.chatAgent.apiKey) {
     const rawChat = await callLLM({
@@ -773,7 +1079,7 @@ async function runSimulationTurn(params: {
       .replace(/^\s*---\s*$/gm, "")
       .trim();
 
-    // Live Post-Turn Visual + Variable + Dynamic Age/Garment/NPC Updater Pass
+    // Live Post-Turn Visual + Variable + Multi-Location Off-Screen Simulator Pass
     try {
       const stateUpdateRaw = await callLLM({
         config: providerSettings.utilityAgent,
@@ -781,40 +1087,26 @@ async function runSimulationTurn(params: {
         messages: [
           {
             role: "system",
-            content: `You are the combined Post-Turn Variable Updater, Visual State Tracker, and Event/NPC Keeper Agent.
-Given the current World State, Player Action, and Narrator Prose, return a JSON object with any dynamic state updates that occurred in this turn:
+            content: `You are the combined Post-Turn Variable Updater, Visual State Tracker, and Multi-Location Off-Screen World Simulator Agent.
+Given the current World State, Player Action, Narrator Prose, and the 4–5 Off-Screen Locations, return a JSON object:
 {
-  "elapsed_minutes": number (realistic minutes elapsed in this turn, e.g. 1-5 for quick reaction/hiding, 10-15 for conversation, 30 for meal),
+  "elapsed_minutes": number (realistic minutes elapsed in this turn: 1-3 for quick dialogue/reaction, 4-8 for moving rooms, 15-30 for meals),
   "protagonist_age": number (current age of the protagonist — increment if their birthday/midnight passed or years elapsed!),
   "micro_location": string (current specific room/spot),
   "weather": string (current atmosphere, lighting, and weather),
-  "protagonist_garments": string[] (full list of garments currently worn by the protagonist in the scene; update if clothes were put on, removed, torn, soaked, etc. Each item MUST include explicit size, make/brand, colour, pattern, and fabric),
+  "protagonist_garments": string[] (full list of garments currently worn by the protagonist; each item MUST include explicit size, make/brand, colour, pattern, and fabric),
   "protagonist_accessories": string[] (accessories/items currently worn or held by the protagonist with explicit colour),
   "custom_variables": object (updated key/value pairs for tracked custom variables),
-  "onscreen_event_summary": string (2-sentence factual narrative summary of what actually happened in this turn — both the protagonist's action and the NPCs' actions/dialogue in the scene),
-  "witnessed_by_npc_ids": string[] (IDs of present NPCs who actually perceived the observable events in the room; if the protagonist was hidden out of sight, the summary and witnesses should reflect only what the NPCs could perceive vs what happened),
-  "offscreen_event_summary": string (1-2 sentence sequential causal summary of what an off-screen NPC is doing right now at their off-screen location to advance their private agenda, strictly without knowledge of unseen on-screen events),
-  "new_npcs": [
+  "onscreen_event_summary": string (2-sentence factual narrative summary of what actually happened in this turn in the protagonist's scene),
+  "witnessed_by_npc_ids": string[] (IDs of present NPCs who actually perceived the observable events in the room),
+  "offscreen_location_events": [
     {
-      "name": string,
-      "age": number,
-      "gender": "male" | "female",
-      "ethnicity": string,
-      "faceclaim": string (real actor/actress name),
-      "height_build": string,
-      "hair": string,
-      "eyes": string,
-      "garments": string[] (explicit size, make, colour, pattern, fabric),
-      "accessories": string[],
-      "current_position": string,
-      "bio": string,
-      "personality": string,
-      "voice_and_tics": string,
-      "private_agenda": string,
-      "is_present": boolean,
-      "current_location": string
+      "location": string (exact off-screen location name from offscreen_locations),
+      "npc_ids": string[] (IDs of the off-screen NPCs at that location),
+      "event_summary": string (1-2 sentence sequential causal summary of what those off-screen NPCs are doing right now at that specific location to advance their private agenda. CRITICAL: Zero omniscience and zero omnipresence! Off-screen NPCs DO NOT know what just happened in the protagonist's room!)
     }
-  ]
+  ],
+  "new_npcs": []
 }`,
           },
           {
@@ -827,13 +1119,22 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
                 current_accessories: world.protagonist.accessories,
               },
               tracked_variables: world.tracked_variables,
-              existing_npcs: npcs.map((n) => ({
+              present_npcs: presentNpcs.map((n) => ({
                 id: n.id,
                 name: n.name,
                 bio: n.psychology.bio,
                 private_agenda: n.psychology.private_agenda,
-                is_present: n.location_state.is_present,
                 current_location: n.location_state.current_location,
+              })),
+              offscreen_locations: activeOffscreenLocations.map(([loc, actors]) => ({
+                location: loc,
+                npcs_at_location: actors.map((a) => ({
+                  id: a.id,
+                  name: a.name,
+                  bio: a.psychology.bio,
+                  private_agenda: a.psychology.private_agenda,
+                  last_activity: a.location_state.current_activity,
+                })),
               })),
               user_input: userInput,
               narrator_prose: assistantProse,
@@ -848,8 +1149,8 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
       if (Array.isArray(parsedUpdate.witnessed_by_npc_ids)) {
         extractedWitnessIds = parsedUpdate.witnessed_by_npc_ids.map(String);
       }
-      if (typeof parsedUpdate.offscreen_event_summary === "string" && parsedUpdate.offscreen_event_summary.trim()) {
-        extractedOffscreenSummary = parsedUpdate.offscreen_event_summary.trim();
+      if (Array.isArray(parsedUpdate.offscreen_location_events)) {
+        extractedOffscreenByLocation = parsedUpdate.offscreen_location_events;
       }
       if (typeof parsedUpdate.protagonist_age === "number" && parsedUpdate.protagonist_age > 0) {
         world.protagonist.age = parsedUpdate.protagonist_age;
@@ -995,56 +1296,110 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
   };
   newEvents.push(onscreenEvent);
 
-  // Sequential Off-Screen Causal Event (for off-screen NPCs — strictly isolated from protagonist prose!)
+  // Multi-Location Off-Screen Simulation (4–5 Distinct Off-Screen Locations Per Turn — Strictly Anti-Omniscient!)
   const offscreenBeatsText: string[] = [];
-  if (offscreenNpcs.length > 0) {
-    const primaryOffscreen = offscreenNpcs[(nextTurnId - 1) % offscreenNpcs.length];
-    const coLocatedOffscreen = offscreenNpcs.filter(
-      (n) =>
-        n.id !== primaryOffscreen.id &&
-        n.location_state.current_location === primaryOffscreen.location_state.current_location
-    );
-    const participants = [primaryOffscreen, ...coLocatedOffscreen];
+  for (const [locName, actorsAtLoc] of activeOffscreenLocations) {
+    const primaryActor = actorsAtLoc[0];
+    if (!primaryActor) continue;
 
-    const lastNpcEvent = [...events]
+    const lastLocEvent = [...events]
       .reverse()
-      .find((e) => e.present_npcs.includes(primaryOffscreen.id));
+      .find(
+        (e) =>
+          e.scope === "offscreen" &&
+          (e.location === locName || e.present_npcs.includes(primaryActor.id))
+      );
 
-    const offscreenEventContent =
-      extractedOffscreenSummary ||
-      (lastNpcEvent
-        ? `Building on Event #${lastNpcEvent.id} ("${lastNpcEvent.content.slice(0, 70)}..."), ${primaryOffscreen.name} continued pursuing their agenda at ${primaryOffscreen.location_state.current_location}: ${primaryOffscreen.psychology.private_agenda}`
-        : `At ${primaryOffscreen.location_state.current_location}, ${primaryOffscreen.name} actively pursued their agenda: ${primaryOffscreen.psychology.private_agenda}`);
+    const matchedLlmLoc = extractedOffscreenByLocation.find(
+      (item) =>
+        item &&
+        typeof item.event_summary === "string" &&
+        item.event_summary.trim() &&
+        (String(item.location || "").toLowerCase() === locName.toLowerCase() ||
+          (Array.isArray(item.npc_ids) && item.npc_ids.includes(primaryActor.id)))
+    );
 
-    const stepNum = (primaryOffscreen.psychology.agenda_progress_steps?.length ?? 0) + 1;
+    const offscreenEventContent = matchedLlmLoc
+      ? matchedLlmLoc.event_summary.trim()
+      : lastLocEvent
+        ? `Continuing from Event #${lastLocEvent.id} at ${locName}, ${actorsAtLoc
+            .map((a) => a.name)
+            .join(" & ")} advanced their off-screen agenda: ${primaryActor.psychology.private_agenda}`
+        : `At ${locName}, ${actorsAtLoc
+            .map((a) => a.name)
+            .join(" & ")} actively pursued their private agenda: ${primaryActor.psychology.private_agenda}`;
+
+    const stepNum = (primaryActor.psychology.agenda_progress_steps?.length ?? 0) + 1;
     const newStepText = `Step ${stepNum} (${timeStep.datetime}): ${offscreenEventContent}`;
-    primaryOffscreen.psychology.agenda_progress_steps = [
-      ...(primaryOffscreen.psychology.agenda_progress_steps ?? []),
-      newStepText,
-    ];
-    primaryOffscreen.location_state.current_activity = offscreenEventContent;
+    for (const actor of actorsAtLoc) {
+      actor.psychology.agenda_progress_steps = [
+        ...(actor.psychology.agenda_progress_steps ?? []),
+        newStepText,
+      ];
+      actor.location_state.current_activity = offscreenEventContent;
+    }
 
     const offscreenEv: WorldEvent = {
       id: nextEventId++,
       turn_id: nextTurnId,
       branch_id: session.branchId,
       scope: "offscreen",
-      previous_event_id: lastNpcEvent?.id,
-      event_type: "offscreen_progression",
+      previous_event_id: lastLocEvent?.id,
+      event_type: "offscreen_location_simulation",
       content: offscreenEventContent,
-      present_npcs: participants.map((p) => p.id),
-      location: primaryOffscreen.location_state.current_location,
+      present_npcs: actorsAtLoc.map((p) => p.id),
+      location: locName,
       ingame_date: world.tracked_variables.ingame_datetime,
     };
     newEvents.push(offscreenEv);
     offscreenBeatsText.push(
-      `📍 ${primaryOffscreen.location_state.current_location} (Causal Chain ${
-        lastNpcEvent ? `from #${lastNpcEvent.id}` : "Start"
+      `📍 ${locName} (${actorsAtLoc.map((a) => a.name).join(", ")}${
+        lastLocEvent ? ` · Chain #${lastLocEvent.id}` : ""
       }): ${offscreenEventContent}`
     );
   }
 
   events.push(...newEvents);
+
+  // Consolidate High-Salience Protagonist Episodic Memories (every 2 on-screen events -> 1 agency-safe 1st-person memory)
+  if (!Array.isArray(world.protagonist.unconsolidated_event_ids)) {
+    world.protagonist.unconsolidated_event_ids = [];
+  }
+  if (!Array.isArray(world.protagonist.memories)) {
+    world.protagonist.memories = [];
+  }
+  world.protagonist.unconsolidated_event_ids.push(onscreenEvent.id);
+  if (world.protagonist.unconsolidated_event_ids.length >= 2) {
+    const [pEvId1, pEvId2] = world.protagonist.unconsolidated_event_ids.splice(0, 2);
+    const pEv1 = events.find((e) => e.id === pEvId1) || onscreenEvent;
+    const pEv2 = events.find((e) => e.id === pEvId2) || onscreenEvent;
+    const nextProtagMemId =
+      Math.max(
+        500,
+        ...(world.protagonist.memories || []).map((m) => m.id)
+      ) + 1;
+    const dateOnly = pEv2.ingame_date.split(",")[0].trim();
+    const protagMemContent = `On ${dateOnly} (${timeStep.periodOfDay}) at ${
+      pEv2.location || world.tracked_variables.micro_location
+    }: ${pEv1.content} Afterwards, ${pEv2.content}`;
+    const protagTags = [
+      dateOnly,
+      timeStep.periodOfDay,
+      pEv2.location || world.tracked_variables.micro_location,
+      ...presentNpcs.map((n) => n.name),
+    ].slice(0, 6);
+    world.protagonist.memories.push({
+      id: nextProtagMemId,
+      npc_id: "char_protagonist",
+      created_at_turn_id: nextTurnId,
+      branch_id: session.branchId,
+      source_event_ids: [pEv1.id, pEv2.id],
+      content: protagMemContent,
+      datetime: `${dateOnly} ${timeStep.periodOfDay}`,
+      tags: protagTags,
+      embedding: computeMemoryEmbedding(protagMemContent, protagTags),
+    });
+  }
 
   // 6. Run the 2-Event -> 1st-Person Subjective Memory Consolidator (for BOTH onscreen & offscreen NPCs!)
   const allEventsById = new Map<number, WorldEvent>(events.map((e) => [e.id, e]));
@@ -1063,7 +1418,7 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
           messages: [
             {
               role: "system",
-              content: `${editablePrompts.memorySynthesizer}\n\nCRITICAL GROUNDING RULES:\n1. You MUST honor target_npc.bio and their exact pre-existing relationship to the protagonist (${world.protagonist.name}) and other characters. NEVER refer to a family member, niece, nephew, child, or long-time acquaintance as "that strange girl/boy" or a stranger if their bio establishes they know them!\n2. Use the exact time period "${timeStep.periodOfDay}" (${ev2.ingame_date}) — NEVER say "morning" if the timestamp is 00:00–05:59 (that is "night" / "just after midnight").\n3. Only remember what target_npc actually perceived in source_events.`,
+              content: `${editablePrompts.memorySynthesizer}\n\nCRITICAL GROUNDING & CHARACTER VOICE RULES:\n1. SPEECH, DIALECT & MATURITY LEVEL MANDATE: Write the 1st-person memory ("I...") in target_npc's EXACT personal voice, regional dialect/accent, vocabulary, and age/maturity level (see target_npc.voice_and_tics, target_npc.age, and target_npc.personality). For example, if target_npc has a thick West Country dialect (like Rubeus Hagrid), write in his phonetic vernacular ("Blimey, I bursts into the shack an' sees..."); if target_npc is a spoiled 11-year-old boy (like Dudley), write in an 11-year-old's panicked, self-centered childish voice; if target_npc is a pompous middle-class uncle or shrill anxious aunt, use their exact cadence and prejudices.\n2. RELATIONSHIP GROUNDING: Honor target_npc.bio and their exact pre-existing relationship to ${world.protagonist.name} and other characters. NEVER refer to a niece, nephew, child, or relative as a stranger.\n3. TIME ACCURACY: Use the exact time period "${timeStep.periodOfDay}" (${ev2.ingame_date}) — NEVER say "morning" if the timestamp is 00:00–05:59 (that is "night" / "just after midnight").\n4. ANTI-OMNISCIENCE: Only remember what target_npc personally perceived in source_events.`,
             },
             {
               role: "user",
@@ -1256,6 +1611,8 @@ function buildClientState(session: WorldSessionState) {
       macroStorySummary: session.macroStorySummary,
       activeThreadsLedger: session.activeThreadsLedger,
       authorsNote: session.authorsNote,
+      authorsNoteDepth: session.authorsNoteDepth ?? 0,
+      currentUserInput: session.chatHistory.at(-1)?.user_input ?? "",
     },
   });
 
@@ -1338,6 +1695,16 @@ function buildClientState(session: WorldSessionState) {
     .join(" ");
 
   const npcMemoryRankings: Record<string, ReturnType<typeof rankNpcMemoriesHybrid>> = {};
+  npcMemoryRankings["char_protagonist"] = rankNpcMemoriesHybrid({
+    memories: session.world.protagonist.memories || [],
+    queryText: queryContextText,
+    queryTags: [
+      session.world.tracked_variables.micro_location,
+      session.world.protagonist.name.split(" ")[0],
+    ],
+    minInjected: 5,
+    maxInjected: 7,
+  });
   for (const npc of session.npcs) {
     npcMemoryRankings[npc.id] = rankNpcMemoriesHybrid({
       memories: npc.memories || [],
@@ -1352,12 +1719,21 @@ function buildClientState(session: WorldSessionState) {
     activeWorldId,
     activeLorebookId,
     lorebooksLibrary: Array.from(lorebookLibrary.values()),
+    worldCardsLibrary: Array.from(worldCardsLibrary.values()).map((wc) => ({
+      ...wc,
+      activeChatCount: Array.from(sessions.values()).filter(
+        (s) => s.worldCardId === wc.id && s.hasStarted
+      ).length,
+    })),
     initialSceneBanner,
     characterVisualDescriptions,
     npcMemoryRankings,
     graydientWorkflows: cachedGraydientWorkflows,
     availableWorlds: Array.from(sessions.values()).map((s) => ({
-      id: s.world.id,
+      id: s.sessionId || s.world.id,
+      sessionId: s.sessionId || s.world.id,
+      worldCardId: s.worldCardId || s.world.id,
+      chatTitle: s.chatTitle || s.world.name,
       name: s.world.name,
       description: s.world.description,
       protagonistName: s.world.protagonist.name,
@@ -1375,11 +1751,14 @@ function buildClientState(session: WorldSessionState) {
     events: session.events,
     chatHistory: session.chatHistory,
     authorsNote: session.authorsNote,
+    authorsNoteDepth: session.authorsNoteDepth ?? 0,
     macroStorySummary: session.macroStorySummary,
     activeThreadsLedger: session.activeThreadsLedger,
     editablePrompts,
     providerSettings: {
       ...providerSettings,
+      hasGraydientKey: Boolean(providerSettings.graydientApiKey),
+      hasFalKey: Boolean(providerSettings.falApiKey),
       chatAgent: { ...providerSettings.chatAgent, apiKey: providerSettings.chatAgent.apiKey ? "•••SET•••" : "" },
       falApiKey: providerSettings.falApiKey ? "•••SET•••" : "",
       graydientApiKey: providerSettings.graydientApiKey ? "•••SET•••" : "",
@@ -1521,21 +1900,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // START A BRAND-NEW ROLEPLAY PLAYTHROUGH FROM ANY WORLD CARD
+    // START A BRAND-NEW ROLEPLAY PLAYTHROUGH (CHAT SESSION) FROM ANY WORLD CARD TEMPLATE
     if (req.method === "POST" && url.pathname === "/api/roleplay/start-new") {
       const body = await readBody(req);
-      const sourceId = String(body.worldId || activeWorldId);
+      const sourceId = String(body.worldCardId || body.worldId || activeWorldId);
+      const templateCard =
+        worldCardsLibrary.get(sourceId) ||
+        sessions.get(sourceId)?.world;
       const sourceSession = sessions.get(sourceId);
-      if (!sourceSession) {
+      if (!templateCard) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Source World Card not found" }));
         return;
       }
-      // If the source session hasn't started yet or has 0 turns, simply start it at Turn #0
-      if (!sourceSession.hasStarted || sourceSession.chatHistory.length === 0 || body.overwriteExisting === true) {
-        const fresh = initSession(sourceSession.world, true);
-        // Preserve initial seed/opening NPCs
-        if ((sourceSession.world.seed_npcs || []).length === 0 && sourceSession.npcs.length > 0) {
+      // If an unstarted 0-turn session already exists for this exact ID and overwriteExisting is requested
+      if (sourceSession && (!sourceSession.hasStarted || sourceSession.chatHistory.length === 0) && body.forceNewChat !== true) {
+        const fresh = initSession(templateCard, true, sourceSession.sessionId, sourceSession.chatTitle);
+        if ((templateCard.seed_npcs || []).length === 0 && sourceSession.npcs.length > 0) {
           fresh.npcs = structuredClone(sourceSession.npcs).map((n) => ({
             ...n,
             memories: [],
@@ -1543,21 +1924,24 @@ const server = http.createServer(async (req, res) => {
             diary_entries: [],
           }));
         }
-        sessions.set(sourceId, fresh);
-        activeWorldId = sourceId;
+        sessions.set(sourceSession.sessionId, fresh);
+        activeWorldId = sourceSession.sessionId;
         saveUserStoreToDisk();
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(buildClientState(fresh)));
         return;
       }
-      // Otherwise create a new parallel playthrough session from the World Card template!
-      const newId = `world_${Date.now()}`;
-      const baseName = sourceSession.world.name.replace(/\s*\[(?:Run|Branch).*?\]$/i, "");
-      const clonedCard = structuredClone(sourceSession.world);
-      clonedCard.id = newId;
-      clonedCard.name = `${baseName} [New Run]`;
-      const newSess = initSession(clonedCard, true);
-      if (newSess.npcs.length === 0 && sourceSession.npcs.length > 0) {
+      // Create a brand-new independent Chat Session referencing templateCard.id!
+      const existingChatsForCard = Array.from(sessions.values()).filter(
+        (s) => s.worldCardId === templateCard.id
+      ).length;
+      const newChatSessionId = `chat_${Date.now()}_${templateCard.id}`;
+      const baseName = templateCard.name.replace(/\s*\[(?:Run|Branch).*?\]$/i, "");
+      const runLabel = String(body.chatTitle || `${baseName} — Chat #${existingChatsForCard + 1}`);
+      const clonedCard = structuredClone(templateCard);
+      const newSess = initSession(clonedCard, true, newChatSessionId, runLabel);
+      newSess.worldCardId = templateCard.id;
+      if (newSess.npcs.length === 0 && sourceSession && sourceSession.npcs.length > 0) {
         newSess.npcs = structuredClone(sourceSession.npcs).map((n) => ({
           ...n,
           memories: [],
@@ -1565,8 +1949,9 @@ const server = http.createServer(async (req, res) => {
           diary_entries: [],
         }));
       }
-      sessions.set(newId, newSess);
-      activeWorldId = newId;
+      ensureOffscreenWorldLocationsAndActors(newSess.world, newSess.npcs);
+      sessions.set(newChatSessionId, newSess);
+      activeWorldId = newChatSessionId;
       saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(newSess)));
@@ -1841,6 +2226,8 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           id: "char_protagonist",
           name: String(body.protagonist_name || "Protagonist"),
           pov_anchor: String(body.pov_anchor || body.protagonist_name || "the protagonist"),
+          description: String(body.protagonist_description || ""),
+          personality: String(body.protagonist_personality || ""),
           age: initialAge,
           gender: String(body.protagonist_gender || "female"),
           ethnicity: String(body.protagonist_ethnicity || "European"),
@@ -1861,6 +2248,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
             accessoriesInput.length > 0
               ? enforceGarmentListSpecificity(accessoriesInput, accessoriesInput)
               : [],
+          unconsolidated_event_ids: [],
+          memories: [],
+          diary_entries: [],
         },
         tracked_variables: {
           ingame_datetime: String(body.ingame_datetime || "31-07-1991, 23:55"),
@@ -1887,6 +2277,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
             "The simulation begins. The world around you is alive and waiting for your first move."
         ),
       };
+      worldCardsLibrary.set(id, structuredClone(newCard));
       sessions.set(id, initSession(newCard, Boolean(body.startImmediately ?? false)));
       activeWorldId = id;
       saveUserStoreToDisk();
@@ -1897,10 +2288,24 @@ Read the World Description, Rules, and Opening First Message, and extract the st
 
     if (req.method === "POST" && url.pathname === "/api/world/update") {
       const body = await readBody(req);
-      if (typeof body.name === "string" && body.name.trim()) session.world.name = body.name.trim();
-      if (typeof body.description === "string") session.world.description = body.description;
-      if (typeof body.world_rules === "string") session.world.world_rules = body.world_rules;
-      if (typeof body.first_message === "string") session.world.first_message = body.first_message;
+      const targetCardId = String(body.worldCardId || session.worldCardId || session.world.id);
+      const blueprintCard = worldCardsLibrary.get(targetCardId);
+      if (typeof body.name === "string" && body.name.trim()) {
+        session.world.name = body.name.trim();
+        if (blueprintCard) blueprintCard.name = body.name.trim();
+      }
+      if (typeof body.description === "string") {
+        session.world.description = body.description;
+        if (blueprintCard) blueprintCard.description = body.description;
+      }
+      if (typeof body.world_rules === "string") {
+        session.world.world_rules = body.world_rules;
+        if (blueprintCard) blueprintCard.world_rules = body.world_rules;
+      }
+      if (typeof body.first_message === "string") {
+        session.world.first_message = body.first_message;
+        if (blueprintCard) blueprintCard.first_message = body.first_message;
+      }
       if (typeof body.weather === "string") session.world.tracked_variables.weather = body.weather;
       if (typeof body.ingame_datetime === "string") {
         session.world.tracked_variables.ingame_datetime = body.ingame_datetime;
@@ -1913,6 +2318,14 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           ...session.world.protagonist,
           name: String(p.name ?? session.world.protagonist.name),
           pov_anchor: String(p.pov_anchor ?? session.world.protagonist.pov_anchor),
+          description:
+            typeof p.description === "string"
+              ? p.description
+              : session.world.protagonist.description || "",
+          personality:
+            typeof p.personality === "string"
+              ? p.personality
+              : session.world.protagonist.personality || "",
           age,
           gender: String(p.gender ?? session.world.protagonist.gender),
           ethnicity: String(p.ethnicity ?? session.world.protagonist.ethnicity),
@@ -1937,16 +2350,34 @@ Read the World Description, Rules, and Opening First Message, and extract the st
               )
             : session.world.protagonist.accessories,
         };
+        if (blueprintCard) {
+          blueprintCard.protagonist = {
+            ...blueprintCard.protagonist,
+            name: session.world.protagonist.name,
+            pov_anchor: session.world.protagonist.pov_anchor,
+            description: session.world.protagonist.description,
+            personality: session.world.protagonist.personality,
+            gender: session.world.protagonist.gender,
+            ethnicity: session.world.protagonist.ethnicity,
+            faceclaim: session.world.protagonist.faceclaim,
+            height_build: session.world.protagonist.height_build,
+            hair: session.world.protagonist.hair,
+            eyes: session.world.protagonist.eyes,
+            distinguishing_marks: session.world.protagonist.distinguishing_marks,
+          };
+        }
       }
 
       if (Array.isArray(body.variable_definitions)) {
         session.world.variable_definitions = body.variable_definitions as WorldCard["variable_definitions"];
+        if (blueprintCard) blueprintCard.variable_definitions = structuredClone(session.world.variable_definitions);
       }
 
       if (Array.isArray(body.attached_lorebook_ids)) {
         session.world.lorebooks = body.attached_lorebook_ids
           .map((bid) => lorebookLibrary.get(String(bid)))
           .filter((b): b is SillyTavernLorebook & { id: string } => Boolean(b));
+        if (blueprintCard) blueprintCard.lorebooks = structuredClone(session.world.lorebooks);
       }
 
       if (body.vitals && typeof body.vitals === "object") {
@@ -1963,6 +2394,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       }
       if (typeof body.authorsNote === "string") {
         session.authorsNote = body.authorsNote;
+      }
+      if (typeof body.authorsNoteDepth === "number") {
+        session.authorsNoteDepth = body.authorsNoteDepth;
       }
       if (body.custom && typeof body.custom === "object") {
         session.world.tracked_variables.custom = {
@@ -2133,6 +2567,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       if (sessions.has(activeWorldId)) {
         session.world.lorebooks = [...(session.world.lorebooks ?? []), newBook];
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ created: newBook, state: buildClientState(session) }));
       return;
@@ -2144,6 +2579,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       if (lorebookLibrary.has(targetId)) {
         activeLorebookId = targetId;
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
       return;
@@ -2156,6 +2592,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       if (activeLorebookId === targetId) {
         activeLorebookId = Array.from(lorebookLibrary.keys())[0] ?? "";
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
       return;
@@ -2177,6 +2614,7 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       if (sessions.has(activeWorldId)) {
         session.world.lorebooks = [...(session.world.lorebooks ?? []), imported];
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ imported, state: buildClientState(session) }));
       return;
@@ -2247,6 +2685,15 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         extensions: {},
       };
       book.entries[String(uid)] = entry;
+      // Sync attached lorebook copy in active session
+      if (session.world.lorebooks) {
+        const idx = session.world.lorebooks.findIndex(
+          (b) => (b as { id?: string }).id === book!.id || b.name === book!.name
+        );
+        if (idx >= 0) session.world.lorebooks[idx] = book;
+        else session.world.lorebooks.push(book);
+      }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ entry, state: buildClientState(session) }));
       return;
@@ -2257,7 +2704,14 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       const book = lorebookLibrary.get(String(body.lorebookId || activeLorebookId));
       if (book && body.uid !== undefined) {
         delete book.entries[String(body.uid)];
+        if (session.world.lorebooks) {
+          const idx = session.world.lorebooks.findIndex(
+            (b) => (b as { id?: string }).id === book.id || b.name === book.name
+          );
+          if (idx >= 0) session.world.lorebooks[idx] = book;
+        }
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
       return;
@@ -2303,13 +2757,24 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       if (typeof body.imageProviderType === "string") {
         providerSettings.imageProviderType = body.imageProviderType as typeof providerSettings.imageProviderType;
       }
-      if (typeof body.graydientApiKey === "string" && body.graydientApiKey.trim()) {
+      if (
+        typeof body.graydientApiKey === "string" &&
+        body.graydientApiKey.trim() &&
+        body.graydientApiKey.trim() !== "•••SET•••"
+      ) {
         providerSettings.graydientApiKey = body.graydientApiKey.trim();
+        if (providerSettings.imageProviderType === "svg_preview") {
+          providerSettings.imageProviderType = "graydient";
+        }
       }
       if (typeof body.graydientWorkflow === "string" && body.graydientWorkflow.trim()) {
         providerSettings.graydientWorkflow = body.graydientWorkflow.trim();
       }
-      if (typeof body.falApiKey === "string" && body.falApiKey.trim()) {
+      if (
+        typeof body.falApiKey === "string" &&
+        body.falApiKey.trim() &&
+        body.falApiKey.trim() !== "•••SET•••"
+      ) {
         providerSettings.falApiKey = body.falApiKey.trim();
       }
       if (typeof body.falEndpoint === "string" && body.falEndpoint.trim()) {
@@ -2325,11 +2790,12 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           provider: (ca.provider as "openrouter" | "nanogpt") ?? providerSettings.chatAgent.provider,
           model: String(ca.model ?? providerSettings.chatAgent.model),
           apiKey:
-            typeof ca.apiKey === "string" && ca.apiKey !== "•••SET•••"
-              ? ca.apiKey
+            typeof ca.apiKey === "string" && ca.apiKey.trim() && ca.apiKey !== "•••SET•••"
+              ? ca.apiKey.trim()
               : providerSettings.chatAgent.apiKey,
         };
       }
+      saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(session)));
       return;
@@ -2525,16 +2991,76 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       return;
     }
 
-    // EDIT, DELETE OR ADD NPC MEMORIES (POST /api/npc/memory/update, /delete, /add)
+    // Helper to resolve either an NPC or the Protagonist ("char_protagonist")
+    const resolveTargetCharacter = (npcId: string) => {
+      if (npcId === "char_protagonist" || npcId === "protagonist") {
+        const p = session.world.protagonist;
+        if (!Array.isArray(p.memories)) p.memories = [];
+        if (!Array.isArray(p.diary_entries)) p.diary_entries = [];
+        return {
+          isProtagonist: true,
+          id: "char_protagonist",
+          name: p.name,
+          age: p.age,
+          faceclaim: p.faceclaim,
+          bio: p.description || `Protagonist of ${session.world.name}`,
+          personality: p.personality || "Self-determined protagonist",
+          voice_and_tics: "Protagonist voice",
+          private_agenda: "Navigate the world on their own terms",
+          is_present: true,
+          memories: p.memories,
+          diary_entries: p.diary_entries,
+          setMemories: (m: NPCMemory[]) => {
+            p.memories = m;
+          },
+          setDiaries: (d: NPCDiaryEntry[]) => {
+            p.diary_entries = d;
+          },
+          setAvatar: (url: string) => {
+            p.avatar_url = url;
+          },
+          visualTarget: p,
+        };
+      }
+      const npc = session.npcs.find((n) => n.id === npcId);
+      if (!npc) return null;
+      if (!Array.isArray(npc.diary_entries)) npc.diary_entries = [];
+      return {
+        isProtagonist: false,
+        id: npc.id,
+        name: npc.name,
+        age: npc.age,
+        faceclaim: npc.faceclaim,
+        bio: npc.psychology.bio,
+        personality: npc.psychology.personality,
+        voice_and_tics: npc.psychology.voice_and_tics,
+        private_agenda: npc.psychology.private_agenda,
+        is_present: npc.location_state.is_present,
+        memories: npc.memories,
+        diary_entries: npc.diary_entries,
+        setMemories: (m: NPCMemory[]) => {
+          npc.memories = m;
+        },
+        setDiaries: (d: NPCDiaryEntry[]) => {
+          npc.diary_entries = d;
+        },
+        setAvatar: (url: string) => {
+          (npc as NPCCard & { avatar_url?: string }).avatar_url = url;
+        },
+        visualTarget: npc,
+      };
+    };
+
+    // EDIT, DELETE OR ADD NPC / PROTAGONIST MEMORIES (POST /api/npc/memory/update, /delete, /add)
     if (req.method === "POST" && url.pathname === "/api/npc/memory/update") {
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
       const memoryId = Number(body.memoryId);
-      const npc = session.npcs.find((n) => n.id === npcId);
-      const mem = npc?.memories.find((m) => m.id === memoryId);
-      if (!npc || !mem) {
+      const target = resolveTargetCharacter(npcId);
+      const mem = target?.memories.find((m) => m.id === memoryId);
+      if (!target || !mem) {
         res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "NPC or Memory not found" }));
+        res.end(JSON.stringify({ error: "Character or Memory not found" }));
         return;
       }
       if (typeof body.content === "string") mem.content = body.content.trim();
@@ -2560,9 +3086,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
       const memoryId = Number(body.memoryId);
-      const npc = session.npcs.find((n) => n.id === npcId);
-      if (npc) {
-        npc.memories = npc.memories.filter((m) => m.id !== memoryId);
+      const target = resolveTargetCharacter(npcId);
+      if (target) {
+        target.setMemories(target.memories.filter((m) => m.id !== memoryId));
         saveUserStoreToDisk();
       }
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -2573,15 +3099,16 @@ Read the World Description, Rules, and Opening First Message, and extract the st
     if (req.method === "POST" && url.pathname === "/api/npc/memory/add") {
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
-      const npc = session.npcs.find((n) => n.id === npcId);
-      if (!npc) {
+      const target = resolveTargetCharacter(npcId);
+      if (!target) {
         res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "NPC not found" }));
+        res.end(JSON.stringify({ error: "Character not found" }));
         return;
       }
       const nextId =
         Math.max(
           600,
+          ...(session.world.protagonist.memories || []).map((m) => m.id),
           ...session.npcs.flatMap((n) => n.memories.map((m) => m.id))
         ) + 1;
       const content = String(body.content || "I remember what happened in the scene.");
@@ -2589,9 +3116,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-      npc.memories.push({
+      target.memories.push({
         id: nextId,
-        npc_id: npc.id,
+        npc_id: target.id,
         created_at_turn_id: session.chatHistory.length,
         branch_id: session.branchId,
         source_event_ids: [],
@@ -2609,9 +3136,14 @@ Read the World Description, Rules, and Opening First Message, and extract the st
     // GRAYDIENT AI WORKFLOW DISCOVERY ENDPOINT (POST /api/graydient/workflows)
     if (req.method === "POST" && url.pathname === "/api/graydient/workflows") {
       const body = await readBody(req);
-      if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+      if (
+        typeof body.apiKey === "string" &&
+        body.apiKey.trim() &&
+        body.apiKey.trim() !== "•••SET•••"
+      ) {
         providerSettings.graydientApiKey = body.apiKey.trim();
         providerSettings.imageProviderType = "graydient";
+        saveUserStoreToDisk();
       }
       const result = await fetchGraydientWorkflows(providerSettings.graydientApiKey);
       cachedGraydientWorkflows = result.workflows;
@@ -2626,14 +3158,14 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       return;
     }
 
-    // NPC SOCIAL PROFILE AVATAR UPLOAD OR GENERATION (POST /api/npc/avatar)
+    // NPC OR PROTAGONIST SOCIAL PROFILE AVATAR UPLOAD OR GENERATION (POST /api/npc/avatar)
     if (req.method === "POST" && url.pathname === "/api/npc/avatar") {
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
-      const npc = session.npcs.find((n) => n.id === npcId);
-      if (!npc) {
+      const target = resolveTargetCharacter(npcId);
+      if (!target) {
         res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "NPC not found" }));
+        res.end(JSON.stringify({ error: "Character not found" }));
         return;
       }
 
@@ -2645,11 +3177,11 @@ Read the World Description, Rules, and Opening First Message, and extract the st
           const buf = Buffer.from(match[2], "base64");
           const genDir = path.join(__dirname, "public", "generated");
           if (!fs.existsSync(genDir)) fs.mkdirSync(genDir, { recursive: true });
-          const fileName = `avatar_${npc.id}_${Date.now()}.${ext}`;
+          const fileName = `avatar_${target.id}_${Date.now()}.${ext}`;
           fs.writeFileSync(path.join(genDir, fileName), buf);
-          (npc as NPCCard & { avatar_url?: string }).avatar_url = `/generated/${fileName}`;
+          target.setAvatar(`/generated/${fileName}`);
         } else {
-          (npc as NPCCard & { avatar_url?: string }).avatar_url = body.dataUrl;
+          target.setAvatar(body.dataUrl);
         }
         saveUserStoreToDisk();
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -2658,15 +3190,15 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       }
 
       // Case 2: Generate portrait via configured Graydient / fal / ComfyUI provider (or stylized SVG portrait if no key configured)
-      const portraitPrompt = `Close-up character portrait of ${formatCharacterVisualLine(npc)}`;
-      const initials = npc.name
+      const portraitPrompt = `Close-up character portrait of ${formatCharacterVisualLine(target.visualTarget)}`;
+      const initials = target.name
         .split(/\s+/)
         .map((w) => w[0])
         .join("")
         .slice(0, 2)
         .toUpperCase();
       const hue =
-        npc.name.split("").reduce((acc, c) => acc + c.charCodeAt(0) * 17, 0) % 360;
+        target.name.split("").reduce((acc, c) => acc + c.charCodeAt(0) * 17, 0) % 360;
       const svgPortrait = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320">
         <defs>
           <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -2679,13 +3211,13 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         <path d="M72,285 C76,205 110,182 160,182 C210,182 244,205 248,285 Z" fill="rgba(255,255,255,0.12)" stroke="hsl(${hue}, 70%, 60%)" stroke-width="2.5"/>
         <text x="160" y="132" text-anchor="middle" fill="#ffffff" font-family="Inter, sans-serif" font-size="34" font-weight="700">${initials}</text>
         <rect x="20" y="246" width="280" height="54" rx="10" fill="rgba(5,7,9,0.82)"/>
-        <text x="160" y="270" text-anchor="middle" fill="#f3f5f7" font-family="Inter, sans-serif" font-size="15" font-weight="600">${npc.name.slice(0, 24)}</text>
-        <text x="160" y="290" text-anchor="middle" fill="hsl(${hue}, 80%, 70%)" font-family="Inter, sans-serif" font-size="11.5">${npc.faceclaim.slice(0, 28)}</text>
+        <text x="160" y="270" text-anchor="middle" fill="#f3f5f7" font-family="Inter, sans-serif" font-size="15" font-weight="600">${target.name.slice(0, 24)}</text>
+        <text x="160" y="290" text-anchor="middle" fill="hsl(${hue}, 80%, 70%)" font-family="Inter, sans-serif" font-size="11.5">${target.faceclaim.slice(0, 28)}</text>
       </svg>`;
       const fallbackAvatar = `data:image/svg+xml;utf8,${encodeURIComponent(svgPortrait)}`;
 
       const renderedUrl = await generateLiveSceneImageOnTheFly(portraitPrompt, fallbackAvatar);
-      (npc as NPCCard & { avatar_url?: string }).avatar_url = renderedUrl;
+      target.setAvatar(renderedUrl);
       saveUserStoreToDisk();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
@@ -2698,28 +3230,29 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       return;
     }
 
-    // GENERATE, EDIT OR DELETE NPC DIARY ENTRIES (POST /api/npc/diary/generate, /update, /delete)
+    // GENERATE, EDIT OR DELETE NPC / PROTAGONIST DIARY ENTRIES (POST /api/npc/diary/generate, /update, /delete)
     if (req.method === "POST" && url.pathname === "/api/npc/diary/generate") {
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
-      const npc = session.npcs.find((n) => n.id === npcId);
-      if (!npc) {
+      const target = resolveTargetCharacter(npcId);
+      if (!target) {
         res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "NPC not found" }));
+        res.end(JSON.stringify({ error: "Character not found" }));
         return;
       }
       const nextDiaryId =
         Math.max(
           900,
+          ...(session.world.protagonist.diary_entries || []).map((d) => d.id),
           ...session.npcs.flatMap((n) => (n.diary_entries || []).map((d) => d.id))
         ) + 1;
       const dateStr = session.world.tracked_variables.ingame_datetime;
       let title = `Personal Journal — ${dateStr.split(",")[0]}`;
-      let mood = npc.location_state.is_present ? "Vigilant & Tense" : "Calculating & Restless";
-      let content = `Dear Diary — Tonight (${dateStr}) has been unforgettable. ${(npc.memories || [])
+      let mood = target.is_present ? "Vigilant & Tense" : "Calculating & Restless";
+      let content = `Dear Diary — Tonight (${dateStr}) has been unforgettable. ${(target.memories || [])
         .slice(-2)
         .map((m) => m.content)
-        .join(" ")} My focus remains clear: ${npc.psychology.private_agenda}`;
+        .join(" ")} My focus remains clear: ${target.private_agenda}`;
 
       if (providerSettings.useLiveLLM && providerSettings.utilityAgent.apiKey) {
         try {
@@ -2729,21 +3262,21 @@ Read the World Description, Rules, and Opening First Message, and extract the st
             messages: [
               {
                 role: "system",
-                content: `You are the 1st-Person NPC Diary Writer Agent. Write an authentic, private 1st-person diary entry ("Dear Diary...") for target_npc reflecting on their recent memories, their relationship to ${session.world.protagonist.name}, and their private agenda. Return JSON: { "title": string, "mood": string, "content": string }`,
+                content: `You are the 1st-Person Character Diary Writer Agent. Write an authentic, private 1st-person diary entry ("Dear Diary...") for target_character in their exact personal speech/dialect/maturity level (${target.voice_and_tics}, age ${target.age}), reflecting on their recent memories and situation. Return JSON: { "title": string, "mood": string, "content": string }`,
               },
               {
                 role: "user",
                 content: JSON.stringify({
                   ingame_datetime: dateStr,
                   protagonist_name: session.world.protagonist.name,
-                  target_npc: {
-                    name: npc.name,
-                    age: npc.age,
-                    bio: npc.psychology.bio,
-                    personality: npc.psychology.personality,
-                    voice_and_tics: npc.psychology.voice_and_tics,
-                    private_agenda: npc.psychology.private_agenda,
-                    memories: (npc.memories || []).slice(-5),
+                  target_character: {
+                    name: target.name,
+                    age: target.age,
+                    bio: target.bio,
+                    personality: target.personality,
+                    voice_and_tics: target.voice_and_tics,
+                    private_agenda: target.private_agenda,
+                    memories: (target.memories || []).slice(-5),
                   },
                 }),
               },
@@ -2758,17 +3291,16 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         }
       }
 
-      if (!Array.isArray(npc.diary_entries)) npc.diary_entries = [];
-      npc.diary_entries.push({
+      target.diary_entries.push({
         id: nextDiaryId,
-        npc_id: npc.id,
+        npc_id: target.id,
         created_at_turn_id: session.chatHistory.length,
         branch_id: session.branchId,
         ingame_date: dateStr,
         mood,
         title,
         content,
-        updated_private_agenda: npc.psychology.private_agenda,
+        updated_private_agenda: target.private_agenda,
         tags: ["diary", dateStr.split(",")[0].trim()],
       });
       saveUserStoreToDisk();
@@ -2781,9 +3313,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
       const diaryId = Number(body.diaryId);
-      const npc = session.npcs.find((n) => n.id === npcId);
-      const diary = (npc?.diary_entries || []).find((d) => d.id === diaryId);
-      if (!npc || !diary) {
+      const target = resolveTargetCharacter(npcId);
+      const diary = (target?.diary_entries || []).find((d) => d.id === diaryId);
+      if (!target || !diary) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Diary entry not found" }));
         return;
@@ -2802,9 +3334,9 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       const body = await readBody(req);
       const npcId = String(body.npcId ?? "");
       const diaryId = Number(body.diaryId);
-      const npc = session.npcs.find((n) => n.id === npcId);
-      if (npc && Array.isArray(npc.diary_entries)) {
-        npc.diary_entries = npc.diary_entries.filter((d) => d.id !== diaryId);
+      const target = resolveTargetCharacter(npcId);
+      if (target) {
+        target.setDiaries(target.diary_entries.filter((d) => d.id !== diaryId));
         saveUserStoreToDisk();
       }
       res.writeHead(200, { "Content-Type": "application/json" });

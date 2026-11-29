@@ -77,6 +77,7 @@ export interface NPCMemory {
   tags: string[];
   importance?: number;
   consolidated_into_core?: boolean;
+  embedding?: number[];
 }
 
 export interface NPCDiaryEntry {
@@ -220,6 +221,8 @@ export interface ProtagonistSheet {
   id: string;
   name: string;
   pov_anchor: string;
+  description?: string;
+  personality?: string;
   age: number;
   gender: string;
   ethnicity: string;
@@ -230,6 +233,10 @@ export interface ProtagonistSheet {
   distinguishing_marks: string;
   garments: string[];
   accessories: string[];
+  avatar_url?: string;
+  unconsolidated_event_ids?: number[];
+  memories?: NPCMemory[];
+  diary_entries?: NPCDiaryEntry[];
 }
 
 export interface TrackedVariables {

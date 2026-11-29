@@ -8,6 +8,7 @@ export interface PromptStackConfig {
   macroStorySummary?: string;
   activeThreadsLedger?: string[];
   authorsNote?: string;
+  authorsNoteDepth?: number;
   maxRecentTurns?: number;
   currentUserInput?: string;
 }
@@ -105,7 +106,42 @@ export function buildPromptStack(params: {
     ? `\n### 📖 Triggered Lorebook Entries\n${lorebookEval.afterCharBlock}`
     : "";
 
-  const slot2World = `# 🌍 World Card: ${world.name}\n${loreBefore}${world.description}\n\n## World Rules\n${world.world_rules}${unlockedLore}\n\n## Protagonist Sheet\n- **Name**: ${world.protagonist.name} ("${world.protagonist.pov_anchor}")\n- **Faceclaim**: ${world.protagonist.faceclaim}${loreAfter}`;
+  const queryContextText = [
+    config.currentUserInput ?? "",
+    world.tracked_variables.micro_location,
+    ...chatHistory.slice(-2).flatMap((t) => [t.user_input, t.assistant_prose]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const protagDescLine = world.protagonist.description
+    ? `\n- **Description / Backstory**: ${world.protagonist.description}`
+    : "";
+  const protagPersLine = world.protagonist.personality
+    ? `\n- **Personality & Demeanor**: ${world.protagonist.personality}`
+    : "";
+  const protagAllMems = world.protagonist.memories || [];
+  const protagRankedMems = protagAllMems.length
+    ? rankNpcMemoriesHybrid({
+        memories: protagAllMems,
+        queryText: `${queryContextText} ${memoryQueryTags.join(" ")}`.trim(),
+        queryTags: memoryQueryTags,
+        minInjected: 5,
+        maxInjected: 7,
+      })
+        .filter((r) => r.isInjected)
+        .map((r) => r.memory)
+    : [];
+  const protagMemBlock = protagRankedMems.length
+    ? `\n- **Protagonist Episodic Memories (${protagRankedMems.length}/${protagAllMems.length} retrieved via Hybrid Vector + BM25 for Long-Horizon Continuity)**:\n` +
+      protagRankedMems.map((m) => `  - [${m.datetime}] "${m.content}" (tags: ${m.tags.join(", ")})`).join("\n")
+    : "";
+  const protagLatestDiary = (world.protagonist.diary_entries || []).at(-1);
+  const protagDiaryLine = protagLatestDiary
+    ? `\n- **Latest Protagonist Journal Entry (${protagLatestDiary.ingame_date})**: "${protagLatestDiary.content}"`
+    : "";
+
+  const slot2World = `# 🌍 World Card: ${world.name}\n${loreBefore}${world.description}\n\n## World Rules\n${world.world_rules}${unlockedLore}\n\n## Protagonist Base Identity (${world.protagonist.name})\n- **Name**: ${world.protagonist.name} ("${world.protagonist.pov_anchor}")\n- **Faceclaim**: ${world.protagonist.faceclaim}${protagDescLine}${protagPersLine}${protagDiaryLine}${protagMemBlock}${loreAfter}`;
 
   // [3] LAYERED STORY SUMMARY (Semi-Static, Protagonist-Scoped)
   const slot3Summary =
@@ -117,14 +153,6 @@ export function buildPromptStack(params: {
             : ""
         }`
       : "";
-
-  const queryContextText = [
-    config.currentUserInput ?? "",
-    world.tracked_variables.micro_location,
-    ...chatHistory.slice(-2).flatMap((t) => [t.user_input, t.assistant_prose]),
-  ]
-    .filter(Boolean)
-    .join(" ");
 
   // [4] PRESENT NPCs INJECTION (Bio + Core Rollups + Latest Diary Reflection + Top 5–7 Hybrid-Retrieved Memories)
   const slot4PresentNpcs = presentNpcs.length
@@ -166,15 +194,17 @@ export function buildPromptStack(params: {
   const maxTurns = config.maxRecentTurns ?? 10;
   const recentChat = chatHistory.slice(-maxTurns);
 
-  // [7] AUTHOR'S NOTE + LOREBOOK AN/DEPTH ENTRIES
+  // [7] AUTHOR'S NOTE + LOREBOOK AN/DEPTH ENTRIES (Supports Depth 0 default or custom Depth N)
+  const anDepth = typeof config.authorsNoteDepth === "number" ? config.authorsNoteDepth : 0;
+  const cleanAuthorsNote = (config.authorsNote || "").trim();
   const anParts = [
     lorebookEval.authorsNoteTopBlock,
-    config.authorsNote,
+    cleanAuthorsNote ? `[Author's Note (Injected @ Depth ${anDepth}): ${cleanAuthorsNote}]` : "",
     lorebookEval.authorsNoteBottomBlock,
     lorebookEval.atDepthBlock,
   ].filter(Boolean);
   const slot7AuthorsNote = anParts.length
-    ? `# ✍️ Author's Note & Active Depth Lore\n${anParts.join("\n\n")}`
+    ? `# ✍️ Author's Note & Active Depth Lore (Depth ${anDepth})\n${anParts.join("\n\n")}`
     : "";
 
   // [8] INJECTED LIVE STATE & VISUAL LOCK SNAPSHOT (Right above Post-History)
@@ -206,11 +236,26 @@ ${visualLines}`;
     .replaceAll("{{protagonist.name}}", world.protagonist.name)
     .replaceAll("{{protagonist.pov_anchor}}", world.protagonist.pov_anchor);
 
+  const includeAnInDynamicTop = anDepth < 0 && Boolean(slot7AuthorsNote);
+  const includeAnAtDepthZero = anDepth === 0 && Boolean(slot7AuthorsNote);
+
   return {
     cachedStaticPrefix: [slot1System, slot2World, slot3Summary].filter(Boolean).join("\n\n---\n\n"),
-    dynamicContext: [slot4PresentNpcs, slot5RecentEvents].filter(Boolean).join("\n\n---\n\n"),
+    dynamicContext: [
+      slot4PresentNpcs,
+      slot5RecentEvents,
+      includeAnInDynamicTop ? slot7AuthorsNote : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n---\n\n"),
     recentChatTurns: recentChat,
-    postHistoryContext: [slot7AuthorsNote, slot8LiveState, slot9PostHistory]
+    authorsNoteBlock: slot7AuthorsNote,
+    authorsNoteDepth: anDepth,
+    postHistoryContext: [
+      includeAnAtDepthZero ? slot7AuthorsNote : "",
+      slot8LiveState,
+      slot9PostHistory,
+    ]
       .filter(Boolean)
       .join("\n\n---\n\n"),
     activatedLorebookEntries: lorebookEval.activated,

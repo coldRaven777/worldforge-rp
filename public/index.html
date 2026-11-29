@@ -828,6 +828,160 @@
       background: rgba(255, 255, 255, 0.025);
       border: 1px solid var(--border);
     }
+
+    /* SPINNER & SENDING LOCK BANNER */
+    @keyframes wfSpin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+    .wf-spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2.2px solid rgba(16, 185, 129, 0.25);
+      border-top-color: #10b981;
+      border-radius: 50%;
+      animation: wfSpin 0.72s linear infinite;
+      vertical-align: middle;
+    }
+
+    .vn-sending-banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      background: rgba(16, 185, 129, 0.14);
+      border-bottom: 1px solid rgba(16, 185, 129, 0.35);
+      color: var(--accent-hover);
+      font-size: 12.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    /* ANIMATED STATIC OVERLAY WHEN NO GENERATED IMAGE IS PRESENT */
+    @keyframes wfScanlineMove {
+      0% { background-position: 0 0, 0 0; }
+      50% { background-position: -35px 25px, 0 100px; }
+      100% { background-position: 25px -35px, 0 200px; }
+    }
+
+    @keyframes wfPulseSignal {
+      0%, 100% { opacity: 0.78; }
+      50% { opacity: 0.94; }
+    }
+
+    .vn-static-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background-image:
+        repeating-radial-gradient(circle at 17% 32%, rgba(255,255,255,0.035) 0, rgba(0,0,0,0.04) 2px, transparent 3px),
+        repeating-linear-gradient(0deg, rgba(16,185,129,0.03) 0px, rgba(16,185,129,0.03) 1px, transparent 2px, transparent 4px);
+      background-size: 180px 180px, 100% 6px;
+      animation: wfScanlineMove 0.35s steps(4) infinite, wfPulseSignal 3.5s ease-in-out infinite;
+    }
+
+    .vn-static-badge {
+      position: absolute;
+      top: 66px;
+      right: 22px;
+      z-index: 6;
+      padding: 5px 11px;
+      border-radius: 8px;
+      background: rgba(8, 10, 14, 0.78);
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-family: var(--font-mono);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      pointer-events: none;
+    }
+
+    /* DOCKED-LEFT FLOATING RESIZABLE AUTHOR'S NOTE WINDOW */
+    .floating-author-note {
+      position: absolute;
+      left: 18px;
+      top: 72px;
+      width: 310px;
+      height: 220px;
+      min-width: 240px;
+      max-width: 560px;
+      min-height: 150px;
+      max-height: 70vh;
+      resize: both;
+      overflow: hidden;
+      z-index: 18;
+      background: rgba(9, 11, 15, 0.88);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .floating-author-note.collapsed {
+      width: 220px !important;
+      height: 38px !important;
+      min-height: 38px !important;
+      resize: none;
+    }
+
+    .floating-an-header {
+      padding: 7px 11px;
+      background: rgba(16, 185, 129, 0.1);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: move;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .floating-an-body {
+      flex: 1;
+      min-height: 0;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    /* MODERNIZED LOREBOOK STUDIO */
+    .lorebook-studio-grid {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .lorebook-entry-item {
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: var(--surface-1);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.14s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .lorebook-entry-item:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-2);
+    }
+
+    .lorebook-entry-item.active {
+      border-color: var(--accent);
+      background: rgba(16, 185, 129, 0.09);
+    }
   </style>
 </head>
 <body>

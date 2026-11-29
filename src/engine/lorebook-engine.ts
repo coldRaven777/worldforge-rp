@@ -4,6 +4,10 @@ export interface ActivatedLorebookEntry {
   bookName: string;
   entry: SillyTavernLorebookEntry;
   matchedKey: string;
+  matchedSecondaryKeys?: string[];
+  triggerType?: "constant" | "keyword" | "selective" | "recursive";
+  triggerContextExcerpt?: string;
+  insertionPositionLabel?: string;
   triggeredByRecursion: boolean;
   estimatedTokens: number;
 }
@@ -197,10 +201,23 @@ export function evaluateLorebooksForTurn(params: {
       if (entry.delay > 0 && currentTurnCount < entry.delay) continue;
 
       if (entry.constant) {
+        const posLabels: Record<number, string> = {
+          0: "Before World/Char Defs (Slot [2])",
+          1: "After World/Char Defs (Slot [2])",
+          2: "Top of Author's Note",
+          3: "Bottom of Author's Note",
+          4: `In-Chat @ Depth ${entry.depth ?? 4}`,
+          5: "Top of Examples",
+          6: "Bottom of Examples",
+        };
         activatedMap.set(uniqueId, {
           bookName: book.name ?? "Lorebook",
           entry,
-          matchedKey: "[🔵 Constant]",
+          matchedKey: "[🔵 Constant — Always Active]",
+          matchedSecondaryKeys: [],
+          triggerType: "constant",
+          triggerContextExcerpt: "Constant entry (always active regardless of keywords)",
+          insertionPositionLabel: posLabels[entry.position] || "After World Defs",
           triggeredByRecursion: false,
           estimatedTokens: Math.ceil(entry.content.length / 4),
         });
@@ -220,10 +237,33 @@ export function evaluateLorebooksForTurn(params: {
         if (entry.useProbability && entry.probability < 100) {
           if (Math.random() * 100 > entry.probability) continue;
         }
+        const matchedSec = (entry.keysecondary || []).filter((k) =>
+          matchLorebookKey(k, scanWindow, entry.caseSensitive, entry.matchWholeWords)
+        );
+        const idx = scanWindow.toLowerCase().indexOf(matchedPrimary.replace(/^\/|\/[a-z]*$/g, "").toLowerCase());
+        const excerpt =
+          idx >= 0
+            ? `...${scanWindow.slice(Math.max(0, idx - 35), Math.min(scanWindow.length, idx + matchedPrimary.length + 45)).replace(/\s+/g, " ")}...`
+            : `Matched "${matchedPrimary}" in recent ${depth} messages / input`;
+        const posLabels: Record<number, string> = {
+          0: "Before World/Char Defs (Slot [2])",
+          1: "After World/Char Defs (Slot [2])",
+          2: "Top of Author's Note",
+          3: "Bottom of Author's Note",
+          4: `In-Chat @ Depth ${entry.depth ?? 4}`,
+          5: "Top of Examples",
+          6: "Bottom of Examples",
+        };
         activatedMap.set(uniqueId, {
           bookName: book.name ?? "Lorebook",
           entry,
-          matchedKey: matchedPrimary,
+          matchedKey: matchedSec.length
+            ? `${matchedPrimary} + [${matchedSec.join(", ")}]`
+            : matchedPrimary,
+          matchedSecondaryKeys: matchedSec,
+          triggerType: matchedSec.length ? "selective" : "keyword",
+          triggerContextExcerpt: excerpt,
+          insertionPositionLabel: posLabels[entry.position] || "After World Defs",
           triggeredByRecursion: false,
           estimatedTokens: Math.ceil(entry.content.length / 4),
         });
@@ -254,6 +294,10 @@ export function evaluateLorebooksForTurn(params: {
               bookName: book.name ?? "Lorebook",
               entry,
               matchedKey: `${matchedPrimary} (🔗 recursion)`,
+              matchedSecondaryKeys: [],
+              triggerType: "recursive",
+              triggerContextExcerpt: `Triggered recursively by keyword "${matchedPrimary}" inside another activated Lorebook entry`,
+              insertionPositionLabel: `Position ${entry.position}`,
               triggeredByRecursion: true,
               estimatedTokens: Math.ceil(entry.content.length / 4),
             });
