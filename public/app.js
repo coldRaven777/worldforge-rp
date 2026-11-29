@@ -443,6 +443,7 @@ function renderPromptInspectorModalContent() {
 
 let activeSocialNpcId = null;
 let socialNpcMemSearch = "";
+let editingNpcMemoryState = null; // { npcId, memoryId }
 let editingDiaryState = null; // { npcId, diaryId }
 
 function getDefaultNpcAvatarDataUrl(npc) {
