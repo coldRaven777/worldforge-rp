@@ -101,8 +101,11 @@ function speakTextWithVoiceConfig(text, voiceConfig, speakerName = "Narrator") {
   }
 }
 
-function switchView(viewName) {
+function switchView(viewName, subMode = null) {
   currentView = viewName;
+  if (viewName === "worlds") {
+    worldCardsMode = subMode || "list";
+  }
   document.querySelectorAll(".nav-item[data-nav]").forEach((btn) => {
     btn.classList.toggle("active", btn.getAttribute("data-nav") === viewName);
   });
@@ -119,6 +122,8 @@ function openInspectorDrawer(tabName = null) {
     });
   }
   document.getElementById("inspectorDrawer").classList.add("open");
+  const body = document.getElementById("inspectorDrawerBody");
+  if (body) body.scrollTop = 0;
   renderInspectorDrawer();
 }
 
@@ -258,12 +263,12 @@ function renderDashboardView(vp) {
     </div>
   `;
 
-  document.getElementById("dashBtnCreateWorld").addEventListener("click", () => switchView("worlds"));
-  document.getElementById("dashBtnManageWorlds").addEventListener("click", () => switchView("worlds"));
+  document.getElementById("dashBtnCreateWorld").addEventListener("click", () => switchView("worlds", "create"));
+  document.getElementById("dashBtnManageWorlds").addEventListener("click", () => switchView("worlds", "list"));
   document.getElementById("dashBtnAgentMgr").addEventListener("click", () => switchView("agents"));
   const btnEmptyCreate = document.getElementById("dashBtnEmptyCreateWorld");
   if (btnEmptyCreate) {
-    btnEmptyCreate.addEventListener("click", () => switchView("worlds"));
+    btnEmptyCreate.addEventListener("click", () => switchView("worlds", "create"));
   }
 
   vp.querySelectorAll(".btn-start-world").forEach((btn) => {
@@ -298,7 +303,7 @@ function renderDashboardView(vp) {
     btn.addEventListener("click", async () => {
       const worldId = btn.getAttribute("data-world-id");
       appState = await api("/api/world/switch", "POST", { worldId });
-      switchView("worlds");
+      switchView("worlds", "edit");
     });
   });
 }
@@ -306,23 +311,48 @@ function renderDashboardView(vp) {
 // ============================================================================
 // VIEW 2: FULL-SCREEN VISUAL NOVEL STAGE
 // ============================================================================
+let vnViewingTurnIndex = null; // null = latest turn; 0 = Opening Scene; 1..N = Turn #1..N
+
+function buildClientDetailedVisualLine(char, microLocation) {
+  const isNpc = Boolean(char.physical);
+  const rawHb = isNpc ? char.physical.height_build : char.height_build || "";
+  const hbParts = rawHb.split(",").map((s) => s.trim()).filter(Boolean);
+  const qualHeight = hbParts[0] || "average height";
+  const qualWeight = hbParts.slice(1).join(", ") || rawHb || "average build";
+  const hair = isNpc ? char.physical.hair : char.hair;
+  const eyes = isNpc ? char.physical.eyes : char.eyes;
+  const facial = isNpc && char.physical.facial_features ? `${char.physical.facial_features}, ${eyes}` : eyes;
+  const marks = isNpc ? char.physical.distinguishing_marks : char.distinguishing_marks;
+  const skinColor = char.ethnicity || "fair skin";
+  const garments = (isNpc ? char.visual_state.garments : char.garments || []).join("; ") || "none";
+  const accessories = (isNpc ? char.visual_state.accessories : char.accessories || []).join("; ") || "none";
+  const pos = isNpc ? char.visual_state.current_position : `at ${microLocation || "scene"}`;
+  return `${char.name}, portrayed by ${char.faceclaim}, age: ${char.age}, gender: ${char.gender}, skin color: ${skinColor}, facial features: ${facial}${marks && marks !== "none" ? ` (${marks})` : ""}, height: ${qualHeight}, weight: ${qualWeight}, hair: ${hair} — clothes: ${garments} — accessories: ${accessories} — position: ${pos}`;
+}
+
 function renderVisualNovelView(vp) {
   const { world, npcs, chatHistory, initialSceneBanner } = appState;
   const v = world.tracked_variables;
-  const latestTurn = chatHistory.at(-1);
+  const totalSteps = chatHistory.length; // 0 = Opening Scene, 1..totalSteps = Turn #1..N
+  const currentStep =
+    vnViewingTurnIndex === null || vnViewingTurnIndex > totalSteps
+      ? totalSteps
+      : Math.max(0, vnViewingTurnIndex);
+
+  const displayedTurn = currentStep > 0 ? chatHistory[currentStep - 1] : null;
   const presentNpcs = npcs.filter((n) => n.location_state.is_present);
 
-  const bgImage = latestTurn?.image_url || initialSceneBanner || "";
-  const activeProse = latestTurn ? latestTurn.assistant_prose : world.first_message;
-  const activeSpeaker = latestTurn
+  const bgImage = displayedTurn?.image_url || chatHistory.at(-1)?.image_url || initialSceneBanner || "";
+  const activeProse = displayedTurn ? displayedTurn.assistant_prose : world.first_message;
+  const activeSpeaker = displayedTurn
     ? presentNpcs.length
-      ? `${world.name} · ${presentNpcs.map((n) => n.name).join(", ")}`
+      ? `${world.name} · (${presentNpcs.map((n) => n.name.split(" ")[0]).join(", ")})`
       : `${world.name} · Narrator`
     : `${world.name} · Opening Scene`;
 
   vp.innerHTML = `
     <div class="vn-stage ${vnUiHidden ? "ui-hidden" : ""}" id="vnStageRoot">
-      <!-- FULL-SCREEN GENERATED SCENE IMAGE -->
+      <!-- FULL-SCREEN GENERATED SCENE IMAGE (Environment + Characters, zero fake SVG sprites) -->
       <img class="vn-backdrop-img" id="vnSceneImg" src="${bgImage}" alt="Full-screen scene render" />
 
       <!-- FLOATING TOP HUD -->
@@ -331,10 +361,10 @@ function renderVisualNovelView(vp) {
           <span style="font-size:12.5px;font-weight:600;color:var(--accent-hover);">🕛 ${v.ingame_datetime} (${v.day_of_week})</span>
           <span style="font-size:12.5px;color:var(--text-primary);">📍 ${v.micro_location}</span>
           <div class="vn-vitals-compact" title="Qualitative Needs Ladders (Click Inspector to edit)">
+            <span>🎂 Age ${v.custom?.protagonist_age ?? world.protagonist.age}</span>
             <span>🍽️ ${v.vitals.hunger}</span>
             <span>⚡ ${v.vitals.energy}</span>
             <span>🧼 ${v.vitals.hygiene}</span>
-            <span>🚻 ${v.vitals.bladder_bowel}</span>
             <span>❤️ ${v.vitals.health}</span>
           </div>
           <div style="display:flex;gap:4px;border-left:1px solid var(--border-std);padding-left:10px;">
@@ -346,8 +376,11 @@ function renderVisualNovelView(vp) {
         </div>
 
         <div class="vn-hud-pill">
-          <button id="btnVnSpeakNow" style="padding:5px 10px;font-size:12px;" title="Read current scene aloud via Piper / Inworld TTS">
-            🔊 Read Aloud (${defaultTtsEngine.toUpperCase()})
+          <button id="btnVnRegenImage" style="padding:5px 10px;font-size:12px;" title="Generate / Re-render full-scene background image on the fly">
+            🎨 Render Scene Image
+          </button>
+          <button id="btnVnInspectPrompt" style="padding:5px 10px;font-size:12px;" title="Inspect exactly what was sent and withheld from the LLM">
+            🔍 Inspect Prompt
           </button>
           <button id="btnVnBacklog" style="padding:5px 10px;font-size:12px;">
             💬 History (${chatHistory.length})
@@ -367,24 +400,39 @@ function renderVisualNovelView(vp) {
           <div class="vn-speaker-bar">
             <div class="vn-speaker-name">
               <span>${activeSpeaker}</span>
+              <button id="btnVnPlayMsg" class="btn-emerald" style="padding:3px 10px;font-size:11.5px;margin-left:6px;" title="Play / Read this message aloud">
+                ▶️ Play Message
+              </button>
+              <button id="btnVnStopMsg" style="padding:3px 8px;font-size:11.5px;display:${isSpeakingNow ? "inline-flex" : "none"};" title="Stop audio playback">
+                ⏹️ Stop
+              </button>
               <span class="tts-wave" id="vnTtsWave" style="display:${isSpeakingNow ? "inline-flex" : "none"};">
                 <span></span><span></span><span></span>
               </span>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button id="btnVnPrevTurn" style="padding:3px 8px;font-size:11px;" ${currentStep <= 0 ? "disabled" : ""} title="View previous message">◀ Prev</button>
+              <span class="pill-tag ${currentStep === totalSteps ? "emerald" : ""}">
+                ${currentStep === 0 ? `Opening Scene (0/${totalSteps})` : `Turn #${displayedTurn.turn_id} (${currentStep}/${totalSteps})`}
+              </span>
+              <button id="btnVnNextTurn" style="padding:3px 8px;font-size:11px;" ${currentStep >= totalSteps ? "disabled" : ""} title="View next message">Next ▶</button>
               ${
-                latestTurn
-                  ? `<span class="pill-tag">Turn #${latestTurn.turn_id}</span>
-                     <button id="btnVnUndoLast" style="padding:3px 8px;font-size:11px;" title="Swipe / Rollback before this turn">↩️ Undo Turn</button>`
-                  : `<span class="pill-tag emerald">Opening Scene</span>`
+                displayedTurn
+                  ? `<button id="btnVnUndoLast" style="padding:3px 8px;font-size:11px;" title="Swipe / Rollback before this turn">↩️ Undo</button>`
+                  : ""
               }
             </div>
           </div>
 
+          ${
+            displayedTurn
+              ? `<div style="font-size:12px;color:var(--accent-hover);border-bottom:1px solid var(--border-subtle);padding-bottom:4px;"><strong>Your Action:</strong> ${displayedTurn.user_input}</div>`
+              : ""
+          }
           <div class="vn-prose-viewport" id="vnProseBox">${activeProse}</div>
 
           <div class="vn-input-row">
-            <input id="vnActionInput" type="text" placeholder="What do you do? (Type your action or multi-beat command and press Enter)..." autocomplete="off" />
+            <input id="vnActionInput" type="text" placeholder="What do you do? (Type your action or dialogue and press Enter)..." autocomplete="off" />
             <button id="btnVnSendAction" class="btn-emerald" style="padding:9px 18px;">Send ⏎</button>
           </div>
         </div>
@@ -398,12 +446,12 @@ function renderVisualNovelView(vp) {
     const text = inputEl.value.trim();
     if (!text) return;
     inputEl.value = "";
-    setStatus("⏳ Simulating world, NPCs, 3D visual lock & memories...");
+    vnViewingTurnIndex = null;
+    setStatus("⏳ Simulating world, NPCs, 3D scene image & memories...");
     const resp = await api("/api/turn", "POST", { userInput: text });
     appState = resp.state;
     renderAll();
 
-    // Auto-read aloud using Piper / Inworld or Present NPC's individual voice override!
     if (autoReadTts) {
       const leadNpc = appState.npcs.find((n) => n.location_state.is_present);
       speakTextWithVoiceConfig(
@@ -422,9 +470,53 @@ function renderVisualNovelView(vp) {
     }
   });
 
-  document.getElementById("btnVnSpeakNow").addEventListener("click", () => {
+  document.getElementById("btnVnPlayMsg").addEventListener("click", () => {
     const leadNpc = presentNpcs[0];
     speakTextWithVoiceConfig(activeProse, leadNpc?.voice_config, leadNpc?.name || "Narrator");
+    const stopBtn = document.getElementById("btnVnStopMsg");
+    if (stopBtn) stopBtn.style.display = "inline-flex";
+  });
+
+  document.getElementById("btnVnStopMsg").addEventListener("click", () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeakingNow = false;
+    const waveEl = document.getElementById("vnTtsWave");
+    if (waveEl) waveEl.style.display = "none";
+    document.getElementById("btnVnStopMsg").style.display = "none";
+    setStatus("⏹️ Stopped audio playback");
+  });
+
+  document.getElementById("btnVnPrevTurn").addEventListener("click", () => {
+    if (currentStep > 0) {
+      vnViewingTurnIndex = currentStep - 1;
+      renderVisualNovelView(vp);
+    }
+  });
+
+  document.getElementById("btnVnNextTurn").addEventListener("click", () => {
+    if (currentStep < totalSteps) {
+      vnViewingTurnIndex = currentStep + 1 === totalSteps ? null : currentStep + 1;
+      renderVisualNovelView(vp);
+    }
+  });
+
+  document.getElementById("btnVnRegenImage").addEventListener("click", async () => {
+    setStatus("🎨 Generating full-scene 16:9 image (environment + characters)...");
+    const resp = await api("/api/scene/regenerate-image", "POST", {
+      turnIndex: currentStep > 0 ? currentStep - 1 : chatHistory.length - 1,
+    });
+    appState = resp.state;
+    if (currentStep === 0 && resp.imageUrl) {
+      appState.initialSceneBanner = resp.imageUrl;
+    }
+    setStatus("🎨 Rendered full-scene background image!");
+    renderAll();
+  });
+
+  document.getElementById("btnVnInspectPrompt").addEventListener("click", () => {
+    openInspectorDrawer("stack");
   });
 
   document.getElementById("btnVnBacklog").addEventListener("click", () => {
@@ -441,10 +533,11 @@ function renderVisualNovelView(vp) {
   });
 
   const btnUndo = document.getElementById("btnVnUndoLast");
-  if (btnUndo && latestTurn) {
+  if (btnUndo && displayedTurn) {
     btnUndo.addEventListener("click", async () => {
-      appState = await api("/api/turn/rollback", "POST", { targetTurnId: latestTurn.turn_id - 1 });
-      setStatus(`↩️ Rolled back to Turn #${latestTurn.turn_id - 1}`);
+      vnViewingTurnIndex = null;
+      appState = await api("/api/turn/rollback", "POST", { targetTurnId: displayedTurn.turn_id - 1 });
+      setStatus(`↩️ Rolled back to Turn #${displayedTurn.turn_id - 1}`);
       renderAll();
     });
   }
@@ -453,6 +546,7 @@ function renderVisualNovelView(vp) {
     btn.addEventListener("click", async () => {
       const minutes = Number(btn.getAttribute("data-minutes"));
       const label = btn.getAttribute("data-label");
+      vnViewingTurnIndex = null;
       setStatus(`⏩ Advancing time (${label}) & simulating off-screen world...`);
       const resp = await api("/api/time/advance", "POST", { minutes, label });
       appState = resp.state;
@@ -465,34 +559,60 @@ function renderVisualNovelView(vp) {
 }
 
 // ============================================================================
-// SLIDE-OVER INSPECTOR DRAWER (Visual Lock, NPCs & Voices, Diaries, Events, History, 9-Slot)
+// SLIDE-OVER INSPECTOR DRAWER (Visual Lock, NPCs & Voices, Diaries, Events, History, 9-Slot / Prompt Inspector)
 // ============================================================================
 function renderInspectorDrawer() {
   if (!appState) return;
   const body = document.getElementById("inspectorDrawerBody");
   if (!body) return;
 
-  const { world, npcs, events, chatHistory, compiledPromptPreview, voicePresets } = appState;
+  const { world, npcs, events, chatHistory, compiledPromptPreview, voicePresets, characterVisualDescriptions } = appState;
   const v = world.tracked_variables;
   const latestTurn = chatHistory.at(-1);
 
   if (activeDrawerTab === "visuals") {
+    const protDetailedLine =
+      characterVisualDescriptions?.protagonist ||
+      buildClientDetailedVisualLine(world.protagonist, v.micro_location);
+    const presentNpcs = npcs.filter((n) => n.location_state.is_present);
+
     body.innerHTML = `
       <div class="panel-card">
         <div class="panel-title">
-          <span>🧑‍🔬 Protagonist Visual Lock</span>
+          <span>🧑‍🔬 Protagonist Detailed txt2img Visual Lock</span>
           <span class="pill-tag emerald">🎭 ${world.protagonist.faceclaim}</span>
         </div>
-        <div class="small-muted"><strong>${world.protagonist.name}</strong> ("${world.protagonist.pov_anchor}") · Age ${world.protagonist.age} · ${world.protagonist.height_build}, ${world.protagonist.hair}, ${world.protagonist.eyes}</div>
-        <div style="display:flex;flex-direction:column;gap:4px;">
+        <div class="mono-block" style="font-size:12px;color:var(--text-primary);">${protDetailedLine}</div>
+        <div style="display:flex;flex-direction:column;gap:4px;margin-top:4px;">
           ${world.protagonist.garments.map((g) => `<div class="small-muted">👕 ${g}</div>`).join("")}
-          ${world.protagonist.accessories.map((a) => `<div class="small-muted">🕶️ ${a}</div>`).join("")}
+          ${world.protagonist.accessories.map((a) => `<div class="small-muted">🎒 ${a}</div>`).join("")}
         </div>
       </div>
 
       <div class="panel-card">
         <div class="panel-title">
-          <span>🎨 Active 3D Scene &amp; txt2img Prompt</span>
+          <span>👥 Present NPCs Detailed txt2img Visual Lock (${presentNpcs.length})</span>
+        </div>
+        ${
+          presentNpcs.length
+            ? presentNpcs
+                .map((n) => {
+                  const line =
+                    characterVisualDescriptions?.[n.id] ||
+                    buildClientDetailedVisualLine(n, v.micro_location);
+                  return `<div style="background:var(--surface-1);padding:8px;border-radius:6px;border:1px solid var(--border-subtle);">
+                    <div style="font-size:12px;font-weight:600;color:var(--accent-hover);margin-bottom:4px;">${n.name} (portrayed by ${n.faceclaim})</div>
+                    <div class="mono-block" style="font-size:11.5px;max-height:140px;">${line}</div>
+                  </div>`;
+                })
+                .join("")
+            : `<div class="small-muted">No NPCs currently in scene.</div>`
+        }
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-title">
+          <span>🎨 Full Compiled Scene txt2img Prompt</span>
         </div>
         <div class="mono-block">${latestTurn?.txt2img_prompt || compiledPromptPreview?.postHistoryContext || ""}</div>
       </div>
@@ -544,7 +664,7 @@ function renderInspectorDrawer() {
   if (activeDrawerTab === "npcs") {
     body.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span class="small-muted">Present: <strong>${npcs.filter((n) => n.location_state.is_present).length}</strong> · Off-Screen: <strong>${npcs.filter((n) => !n.location_state.is_present).length}</strong></span>
+        <span class="small-muted">🟢 Present in Scene: <strong>${npcs.filter((n) => n.location_state.is_present).length}</strong> · 🟣 Off-Screen World Actors: <strong>${npcs.filter((n) => !n.location_state.is_present).length}</strong></span>
         <button id="drawerBtnSpawnNpc" style="font-size:11.5px;padding:4px 10px;">+ Spawn Custom NPC</button>
       </div>
       ${npcs
@@ -555,26 +675,53 @@ function renderInspectorDrawer() {
             pitch: 1.0,
             speed: 1.0,
           };
+          const detailedVisualLine =
+            characterVisualDescriptions?.[npc.id] ||
+            buildClientDetailedVisualLine(npc, v.micro_location);
+          const rawHb = npc.physical?.height_build || "";
+          const hbParts = rawHb.split(",").map((s) => s.trim()).filter(Boolean);
+          const qualHeight = hbParts[0] || "average height";
+          const qualWeight = hbParts.slice(1).join(", ") || rawHb || "average build";
+
           return `
           <div class="panel-card" data-npc-card="${npc.id}">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>${npc.name} (${npc.age})</strong>
+              <strong>${npc.name} (${npc.age} yrs, ${npc.gender})</strong>
               <span class="pill-tag ${npc.location_state.is_present ? "emerald" : ""}">
-                ${npc.location_state.is_present ? "🟢 In Scene" : `📡 ${npc.location_state.current_location}`}
+                ${npc.location_state.is_present ? "🟢 In Scene" : `🟣 Off-Screen: ${npc.location_state.current_location}`}
               </span>
             </div>
-            <div class="small-muted">🎭 Faceclaim: <strong style="color:var(--accent-hover);">${npc.faceclaim}</strong> · Buffer: <strong>${npc.unconsolidated_event_ids.length}/2</strong> events</div>
-            <div class="small-muted">🎯 Agenda: ${npc.psychology.private_agenda}</div>
+            <div class="small-muted"><strong>Bio:</strong> ${npc.psychology.bio}</div>
+            <div class="small-muted">🎯 <strong>Private Agenda:</strong> ${npc.psychology.private_agenda}</div>
+
+            <!-- DETAILED TXT2IMG VISUAL DESCRIPTION BLOCK -->
+            <div style="border-top:1px solid var(--border-subtle);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
+              <div class="field-label" style="color:var(--accent-hover);">📸 Detailed txt2img Visual Description</div>
+              <div class="mono-block" style="font-size:11.5px;line-height:1.55;color:var(--text-primary);max-height:160px;">${detailedVisualLine}</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:11.5px;color:var(--text-secondary);background:var(--surface-1);padding:8px;border-radius:6px;">
+                <div><strong>Portrayed by:</strong> ${npc.faceclaim}</div>
+                <div><strong>Skin Color:</strong> ${npc.ethnicity}</div>
+                <div><strong>Height:</strong> ${qualHeight}</div>
+                <div><strong>Weight/Build:</strong> ${qualWeight}</div>
+                <div><strong>Hair:</strong> ${npc.physical.hair}</div>
+                <div><strong>Facial Features:</strong> ${npc.physical.facial_features}, ${npc.physical.eyes}</div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:3px;">
+                <span class="field-label">👕 Garments (Size, Make, Color, Pattern, Fabric):</span>
+                ${(npc.visual_state.garments || []).map((g) => `<div class="small-muted">• ${g}</div>`).join("")}
+                ${(npc.visual_state.accessories || []).map((a) => `<div class="small-muted">• 🎒 ${a}</div>`).join("")}
+              </div>
+            </div>
 
             <div style="border-top:1px solid var(--border-subtle);padding-top:8px;">
-              <div class="field-label">🧠 Segregated 1st-Person Memories (${npc.memories.length})</div>
+              <div class="field-label">🧠 Segregated 1st-Person Memories (${npc.memories.length} · Buffer: ${npc.unconsolidated_event_ids.length}/2 events)</div>
               ${
                 npc.memories.length
                   ? npc.memories
                       .map(
                         (m) => `
                       <div style="background:#060809;padding:8px;border-radius:6px;border:1px solid var(--border-subtle);margin-top:4px;">
-                        <div style="font-size:11px;color:var(--accent-hover);">[${m.datetime}] · Tags: ${m.tags.join(", ")}</div>
+                        <div style="font-size:11px;color:var(--accent-hover);">[${m.datetime}] · Source Events: #${(m.source_event_ids || []).join(", #")} · Tags: ${m.tags.join(", ")}</div>
                         <div style="font-size:12px;color:var(--text-primary);margin-top:2px;">"${m.content}"</div>
                       </div>`
                       )
@@ -584,7 +731,7 @@ function renderInspectorDrawer() {
             </div>
 
             <div style="border-top:1px solid var(--border-subtle);padding-top:8px;display:flex;flex-direction:column;gap:6px;">
-              <div class="field-label">🔊 Individual Voice Override (Piper / Inworld / Neural)</div>
+              <div class="field-label">🔊 Individual Voice Override (Piper / Inworld / English Neural)</div>
               <select class="npc-voice-select" data-npc-id="${npc.id}">
                 ${voicePresets
                   .map(
@@ -611,17 +758,17 @@ function renderInspectorDrawer() {
 
     document.getElementById("drawerBtnSpawnNpc").addEventListener("click", async () => {
       appState = await api("/api/npc/create", "POST", {
-        name: "Inês Carvalho",
-        age: 27,
-        gender: "female",
-        ethnicity: "white Portuguese",
-        faceclaim: "Ana de Armas",
-        bio: "Marine signal technician working near the Barreiro ferry pier.",
-        personality: "Curious, direct, calm under pressure",
-        private_agenda: "Investigate the power surges along the south pier.",
-        is_present: true,
+        name: "Severus Snape",
+        age: 31,
+        gender: "male",
+        ethnicity: "white British",
+        faceclaim: "Alan Rickman",
+        bio: "Potions Master and Head of Slytherin House at Hogwarts.",
+        personality: "Cold, sardonic, fiercely guarded",
+        private_agenda: "Watch over Lily Potter's daughter in secret while maintaining his cover.",
+        is_present: false,
       });
-      setStatus("✨ Spawned NPC 'Inês Carvalho'");
+      setStatus("✨ Spawned NPC 'Severus Snape'");
       renderAll();
     });
 
@@ -692,22 +839,28 @@ function renderInspectorDrawer() {
   }
 
   if (activeDrawerTab === "events") {
+    const onscreenCount = events.filter((e) => e.scope === "onscreen").length;
+    const offscreenCount = events.filter((e) => e.scope === "offscreen").length;
     body.innerHTML = `
-      <div class="small-muted">Atomic Events (On-Screen &amp; Sequential Causal Off-Screen). Every 2 events per NPC consolidate into a 1st-person memory.</div>
+      <div class="small-muted">
+        🟢 <strong>On-Screen Turn Summaries (${onscreenCount})</strong> · 🟣 <strong>Off-Screen Sequential Causal Events (${offscreenCount})</strong>. Every 2 events per NPC consolidate into a 1st-person memory.
+      </div>
       ${
         events.length
           ? [...events]
               .reverse()
               .map(
                 (ev) => `
-              <div class="panel-card">
+              <div class="panel-card" style="border-left:3px solid ${ev.scope === "onscreen" ? "#10b981" : "#a855f7"};">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span class="pill-tag ${ev.scope === "onscreen" ? "emerald" : ""}">#${ev.id} · ${ev.scope.toUpperCase()}</span>
+                  <span class="pill-tag ${ev.scope === "onscreen" ? "emerald" : ""}">
+                    #${ev.id} · ${ev.scope === "onscreen" ? "🟢 ON-SCREEN TURN SUMMARY" : "🟣 OFF-SCREEN CAUSAL EVENT"} (Turn #${ev.turn_id})
+                  </span>
                   <span class="small-muted">${ev.ingame_date}</span>
                 </div>
-                <div style="font-size:13px;">${ev.content}</div>
-                <div class="small-muted">Witnessed by: <strong>${ev.present_npcs.join(", ") || "Protagonist only"}</strong> ${
-                  ev.previous_event_id ? `· 🔗 Builds on Event #${ev.previous_event_id}` : ""
+                <div style="font-size:13px;line-height:1.55;color:var(--text-primary);">${ev.content}</div>
+                <div class="small-muted">📍 <strong>${ev.location || v.micro_location}</strong> · Witnessed by: <strong>${ev.present_npcs.join(", ") || "Protagonist only"}</strong> ${
+                  ev.previous_event_id ? `· 🔗 <strong>Builds on Event #${ev.previous_event_id}</strong>` : ""
                 }</div>
               </div>`
               )
@@ -720,24 +873,30 @@ function renderInspectorDrawer() {
 
   if (activeDrawerTab === "backlog") {
     body.innerHTML = `
-      <div class="small-muted">Visual Novel Backlog &amp; Turn Snapshot Rollback</div>
+      <div class="small-muted">Visual Novel Message History — Play any message aloud or rollback to any turn snapshot.</div>
       <div class="panel-card">
-        <div class="pill-tag emerald">Opening Scene (Turn #0)</div>
-        <div class="small-muted" style="white-space:pre-wrap;">${world.first_message}</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="pill-tag emerald">Opening Scene (Turn #0)</span>
+          <button class="btn-drawer-play-msg btn-emerald" data-turn-idx="-1" style="padding:3px 9px;font-size:11px;">▶️ Play Message</button>
+        </div>
+        <div class="small-muted" style="white-space:pre-wrap;color:var(--text-primary);">${world.first_message}</div>
       </div>
       ${chatHistory
         .map(
-          (t) => `
+          (t, idx) => `
         <div class="panel-card">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span class="pill-tag emerald">Turn #${t.turn_id}</span>
-            <button class="btn-drawer-rollback" data-target-turn="${t.turn_id - 1}" style="padding:3px 8px;font-size:11px;">↩️ Rollback Before Turn #${t.turn_id}</button>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-drawer-play-msg btn-emerald" data-turn-idx="${idx}" style="padding:3px 9px;font-size:11px;">▶️ Play</button>
+              <button class="btn-drawer-rollback" data-target-turn="${t.turn_id - 1}" style="padding:3px 8px;font-size:11px;">↩️ Rollback Before #${t.turn_id}</button>
+            </div>
           </div>
           <div style="font-size:12.5px;color:var(--accent-hover);"><strong>You:</strong> ${t.user_input}</div>
           <div class="small-muted" style="white-space:pre-wrap;color:var(--text-primary);">${t.assistant_prose}</div>
           ${
             t.offscreen_beats?.length
-              ? `<div class="small-muted" style="border-top:1px solid var(--border-subtle);padding-top:6px;">📡 ${t.offscreen_beats.join(" | ")}</div>`
+              ? `<div class="small-muted" style="border-top:1px solid var(--border-subtle);padding-top:6px;">🟣 Off-Screen: ${t.offscreen_beats.join(" | ")}</div>`
               : ""
           }
         </div>`
@@ -745,9 +904,19 @@ function renderInspectorDrawer() {
         .join("")}
     `;
 
+    body.querySelectorAll(".btn-drawer-play-msg").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-turn-idx"));
+        const text = idx === -1 ? world.first_message : chatHistory[idx]?.assistant_prose;
+        const leadNpc = npcs.find((n) => n.location_state.is_present);
+        speakTextWithVoiceConfig(text, leadNpc?.voice_config, leadNpc?.name || "Narrator");
+      });
+    });
+
     body.querySelectorAll(".btn-drawer-rollback").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const targetTurnId = Number(btn.getAttribute("data-target-turn"));
+        vnViewingTurnIndex = null;
         appState = await api("/api/turn/rollback", "POST", { targetTurnId });
         setStatus(`↩️ Rolled back to Turn #${targetTurnId}`);
         renderAll();
@@ -757,23 +926,88 @@ function renderInspectorDrawer() {
   }
 
   if (activeDrawerTab === "stack") {
+    const withheld = compiledPromptPreview.withheldBreakdown || {};
+    const sent = compiledPromptPreview.sentBreakdown || {};
     body.innerHTML = `
+      <div class="panel-card" style="border-color:rgba(248,113,113,0.4);">
+        <div class="panel-title">
+          <span style="color:#f87171;">🚫 WITHHELD / NOT SENT TO LLM (Anti-Omniscience Segregation)</span>
+        </div>
+        <div class="small-muted">Everything below is actively <strong>excluded</strong> from the Chat Agent prompt so the narrator and present NPCs cannot read off-screen minds or know unseen events:</div>
+
+        <div style="margin-top:6px;">
+          <div class="field-label">🟣 Withheld Off-Screen NPCs (${(withheld.offscreenNpcsExcluded || []).length})</div>
+          ${
+            (withheld.offscreenNpcsExcluded || []).length
+              ? withheld.offscreenNpcsExcluded
+                  .map(
+                    (n) => `<div style="background:var(--surface-1);padding:7px 9px;border-radius:6px;font-size:12px;margin-top:4px;border-left:3px solid #f87171;">
+                      <strong>${n.name}</strong> (at ${n.location}) — ${n.privateMemoriesCount} private memory(s) &amp; agenda withheld.<br/>
+                      <span class="small-muted">${n.reason}</span>
+                    </div>`
+                  )
+                  .join("")
+              : `<div class="small-muted">No off-screen NPCs currently withheld.</div>`
+          }
+        </div>
+
+        <div style="margin-top:6px;">
+          <div class="field-label">🟣 Withheld Off-Screen Events (${(withheld.offscreenEventsExcluded || []).length})</div>
+          ${
+            (withheld.offscreenEventsExcluded || []).length
+              ? withheld.offscreenEventsExcluded
+                  .map(
+                    (e) => `<div style="background:var(--surface-1);padding:7px 9px;border-radius:6px;font-size:12px;margin-top:4px;border-left:3px solid #a855f7;">
+                      <strong>Event #${e.id} (Turn #${e.turn_id} · ${e.location}):</strong> ${e.content}<br/>
+                      <span class="small-muted">${e.reason}</span>
+                    </div>`
+                  )
+                  .join("")
+              : `<div class="small-muted">No off-screen events currently withheld.</div>`
+          }
+        </div>
+
+        <div style="margin-top:6px;">
+          <div class="field-label">📖 Inactive / Un-Triggered Lorebook Entries (${(withheld.inactiveLorebookEntries || []).length})</div>
+          ${
+            (withheld.inactiveLorebookEntries || []).length
+              ? withheld.inactiveLorebookEntries
+                  .map(
+                    (le) => `<div class="small-muted">• <strong>${le.comment}</strong> (Keys: ${(le.keys || []).join(", ")}) — ${le.reason}</div>`
+                  )
+                  .join("")
+              : `<div class="small-muted">0 inactive lorebook entries.</div>`
+          }
+        </div>
+      </div>
+
+      <div class="panel-card" style="border-color:rgba(16,185,129,0.4);">
+        <div class="panel-title">
+          <span style="color:var(--accent-hover);">✅ SENT TO LLM — Present NPCs &amp; Selected Memories (${(sent.presentNpcsInjected || []).length})</span>
+        </div>
+        ${(sent.presentNpcsInjected || [])
+          .map(
+            (n) => `<div style="font-size:12px;color:var(--text-secondary);">• <strong>${n.name}</strong>: Bio + ${n.memoriesSentCount} relevant 1st-person memory(s) injected into Slot [4]</div>`
+          )
+          .join("")}
+      </div>
+
       <div class="panel-card">
         <div class="panel-title">
-          <span>🔒 KV-Cached Static Prefix (Slots 1–3)</span>
+          <span>✅ SENT Slot [1–3]: KV-Cached Static Prefix</span>
           <span class="pill-tag emerald">~${compiledPromptPreview.estimatedCachedTokens} tok</span>
         </div>
         <div class="mono-block">${compiledPromptPreview.cachedStaticPrefix}</div>
       </div>
       <div class="panel-card">
         <div class="panel-title">
-          <span>🔄 Segregated NPCs &amp; Events (Slots 4–5)</span>
+          <span>✅ SENT Slot [4–5]: Present NPCs &amp; On-Screen Events</span>
           <span class="pill-tag">~${compiledPromptPreview.estimatedDynamicTokens} tok</span>
         </div>
         <div class="mono-block">${compiledPromptPreview.dynamicContext}</div>
       </div>
       <div class="panel-card">
-        <div class="panel-title"><span>🎯 Live State, Visual Lock &amp; Post-History (Slots 7–9)</span></div>
+        <div class="panel-title"><span>✅ SENT Slot [7–9]: Live Variables, 3D Visual Lock &amp; Post-History</span></div>
         <div class="mono-block">${compiledPromptPreview.postHistoryContext}</div>
       </div>
     `;
@@ -781,17 +1015,119 @@ function renderInspectorDrawer() {
 }
 
 // ============================================================================
-// VIEW 3: WORLD CARDS STUDIO (Variables Builder + Visual Lock Builder)
+// VIEW 3: WORLD CARDS MANAGER (Library List Mode + Create/Edit Studio Mode)
 // ============================================================================
 let draftCustomVars = [];
+let worldCardsMode = "list"; // "list" | "edit" | "create"
 
 function renderWorldCardsManagerView(vp) {
   const { world, availableWorlds, lorebooksLibrary } = appState;
-  const hasActiveWorld = Boolean(appState.activeWorldId && availableWorlds.length > 0);
-  const p = world.protagonist;
-  const v = world.tracked_variables;
 
-  if (draftCustomVars.length === 0 && v.custom && Object.keys(v.custom).length > 0) {
+  // MODE 1: WORLD CARD LIBRARY LIST (List existing World Cards, Create New, Edit, Play, Delete)
+  if (worldCardsMode === "list") {
+    vp.innerHTML = `
+      <div class="manager-wrap">
+        <div class="dash-header">
+          <div>
+            <h1 class="dash-title">🌍 World Cards Library</h1>
+            <p class="dash-subtitle">Select an existing World Card to play or edit, or create a brand-new World Card from scratch.</p>
+          </div>
+          <div style="display:flex;gap:10px;">
+            <button id="btnOpenCreateWorldForm" class="btn-emerald">+ Create New World Card</button>
+          </div>
+        </div>
+
+        ${
+          availableWorlds.length === 0
+            ? `<div class="panel-card" style="align-items:center;text-align:center;padding:36px;">
+                <div style="font-size:17px;font-weight:600;">No World Cards Created Yet</div>
+                <div class="small-muted" style="max-width:500px;margin:8px 0 16px;">Click below to open the World Card Creator and author your universe description, tracked variables, and opening scene.</div>
+                <button id="btnEmptyCreateWorldCard" class="btn-emerald">+ Create Your First World Card</button>
+              </div>`
+            : `<div class="grid-cards">
+                ${availableWorlds
+                  .map(
+                    (w) => `
+                  <div class="world-card-tile">
+                    <div style="display:flex;flex-direction:column;gap:10px;">
+                      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                        <div class="tile-title">${w.name}</div>
+                        <span class="pill-tag ${w.hasStarted ? "emerald" : ""}">${w.hasStarted ? `Active · ${w.turnCount} turns` : "Ready"}</span>
+                      </div>
+                      <div class="tile-desc">${w.description}</div>
+                      <div class="tile-meta">
+                        <span class="pill-tag emerald">🎭 ${w.protagonistName} (${w.protagonistFaceclaim})</span>
+                        <span class="pill-tag">👥 ${w.npcCount} NPCs</span>
+                        <span class="pill-tag">📖 ${w.lorebookCount} Lorebook(s)</span>
+                        <span class="pill-tag">🕛 ${w.ingameDatetime}</span>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:8px;margin-top:6px;">
+                      <button class="btn-emerald btn-wc-play" data-world-id="${w.id}" style="flex:1;justify-content:center;">
+                        ${w.hasStarted ? "▶ Resume Roleplay" : "▶ Start Roleplay"}
+                      </button>
+                      <button class="btn-wc-edit" data-world-id="${w.id}">✏️ Edit Card</button>
+                      <button class="btn-wc-delete" data-world-id="${w.id}" style="color:#f87171;">🗑️ Delete</button>
+                    </div>
+                  </div>`
+                  )
+                  .join("")}
+              </div>`
+        }
+      </div>
+    `;
+
+    document.getElementById("btnOpenCreateWorldForm").addEventListener("click", () => {
+      draftCustomVars = [];
+      worldCardsMode = "create";
+      renderWorldCardsManagerView(vp);
+    });
+
+    const btnEmpty = document.getElementById("btnEmptyCreateWorldCard");
+    if (btnEmpty) {
+      btnEmpty.addEventListener("click", () => {
+        draftCustomVars = [];
+        worldCardsMode = "create";
+        renderWorldCardsManagerView(vp);
+      });
+    }
+
+    vp.querySelectorAll(".btn-wc-play").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const worldId = btn.getAttribute("data-world-id");
+        vnViewingTurnIndex = null;
+        appState = await api("/api/world/switch", "POST", { worldId, startCampaign: true });
+        switchView("vn");
+      });
+    });
+
+    vp.querySelectorAll(".btn-wc-edit").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const worldId = btn.getAttribute("data-world-id");
+        draftCustomVars = [];
+        appState = await api("/api/world/switch", "POST", { worldId });
+        worldCardsMode = "edit";
+        renderWorldCardsManagerView(vp);
+      });
+    });
+
+    vp.querySelectorAll(".btn-wc-delete").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const worldId = btn.getAttribute("data-world-id");
+        appState = await api("/api/world/delete", "POST", { worldId });
+        setStatus("🗑️ Deleted World Card");
+        renderWorldCardsManagerView(vp);
+      });
+    });
+    return;
+  }
+
+  // MODE 2: CREATE NEW OR EDIT EXISTING WORLD CARD
+  const isEditing = worldCardsMode === "edit" && Boolean(appState.activeWorldId && availableWorlds.length > 0);
+  const p = isEditing ? world.protagonist : {};
+  const v = isEditing ? world.tracked_variables : { ingame_datetime: "31-07-1991, 23:55", day_of_week: "Wednesday", custom: {} };
+
+  if (isEditing && draftCustomVars.length === 0 && v.custom && Object.keys(v.custom).length > 0) {
     draftCustomVars = Object.entries(v.custom).map(([key, val]) => {
       const def = (world.variable_definitions || []).find((d) => d.key === `custom.${key}` || d.key === key);
       return {
@@ -808,39 +1144,19 @@ function renderWorldCardsManagerView(vp) {
     <div class="manager-wrap">
       <div class="dash-header">
         <div>
-          <h1 class="dash-title">🌍 World Card Studio</h1>
-          <p class="dash-subtitle">Define your universe, custom tracked variables, protagonist Visual Lock (mandatory Faceclaim + garments + accessories), and opening scene.</p>
+          <button id="btnBackToWorldsList" style="margin-bottom:8px;font-size:12px;">← Back to World Cards Library</button>
+          <h1 class="dash-title">${isEditing ? `✏️ Edit World Card: "${world.name}"` : "✨ Create New World Card"}</h1>
+          <p class="dash-subtitle">Define your universe description, tracked variables, protagonist permanent identity, and opening First Message.</p>
         </div>
         <div style="display:flex;gap:10px;">
           ${
-            hasActiveWorld
-              ? `<button id="btnUpdateExistingWorld" class="btn">💾 Save Changes to "${world.name}"</button>`
-              : ""
+            isEditing
+              ? `<button id="btnUpdateExistingWorld" class="btn-emerald">💾 Save Changes to "${world.name}"</button>
+                 <button id="btnCreateWorldSubmit" class="btn">📄 Save as New Copy</button>`
+              : `<button id="btnCreateWorldSubmit" class="btn-emerald">🚀 Create World Card &amp; Launch</button>`
           }
-          <button id="btnCreateWorldSubmit" class="btn-emerald">🚀 Save as New World Card &amp; Launch</button>
         </div>
       </div>
-
-      ${
-        availableWorlds.length > 0
-          ? `<div class="panel-card">
-              <div class="panel-title"><span>Your Created World Cards (${availableWorlds.length})</span></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                ${availableWorlds
-                  .map(
-                    (w) => `
-                  <div style="display:inline-flex;align-items:center;gap:4px;">
-                    <button class="btn-mgr-select-world ${w.id === appState.activeWorldId ? "btn-emerald" : ""}" data-world-id="${w.id}">
-                      🌍 ${w.name}
-                    </button>
-                    <button class="btn-mgr-delete-world" data-world-id="${w.id}" title="Delete World Card" style="padding:7px 9px;color:#f87171;">✕</button>
-                  </div>`
-                  )
-                  .join("")}
-              </div>
-            </div>`
-          : ""
-      }
 
       <!-- 1. WORLD IDENTITY, LORE & SCENE ENVIRONMENT -->
       <div class="panel-card">
@@ -848,11 +1164,11 @@ function renderWorldCardsManagerView(vp) {
         <div class="form-grid-3">
           <div>
             <label class="field-label">World Name</label>
-            <input id="nwName" value="${hasActiveWorld ? world.name : ""}" placeholder="e.g., Spider-Man Noir 1933 / Cyberpunk 2077 / Custom Universe" style="width:100%;" />
+            <input id="nwName" value="${isEditing ? world.name : ""}" placeholder="e.g., Spider-Man Noir 1933 / Cyberpunk 2077 / Custom Universe" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Starting In-Game Date &amp; Time (DD-MM-YYYY, HH:MM)</label>
-            <input id="nwDatetime" value="${v.ingame_datetime}" style="width:100%;" />
+            <input id="nwDatetime" value="${v.ingame_datetime || "31-07-1991, 23:55"}" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Day of Week</label>
@@ -862,28 +1178,28 @@ function renderWorldCardsManagerView(vp) {
         <div class="form-grid-3">
           <div>
             <label class="field-label">Macro Location (City / Region / Country)</label>
-            <input id="nwMacroLoc" value="${hasActiveWorld ? v.macro_location : ""}" placeholder="e.g., New York City, USA" style="width:100%;" />
+            <input id="nwMacroLoc" value="${isEditing ? v.macro_location : ""}" placeholder="e.g., UK" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Starting Micro Location (Room / Specific Spot)</label>
-            <input id="nwMicroLoc" value="${hasActiveWorld ? v.micro_location : ""}" placeholder="e.g., 42nd Street Detective Office" style="width:100%;" />
+            <input id="nwMicroLoc" value="${isEditing ? v.micro_location : ""}" placeholder="e.g., The hut in the rock" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Initial Scene Weather, Lighting &amp; Materials</label>
-            <input id="nwWeather" value="${hasActiveWorld ? v.weather : ""}" placeholder="e.g., Neon rain reflecting on wet asphalt, warm desk lamp" style="width:100%;" />
+            <input id="nwWeather" value="${isEditing ? v.weather : ""}" placeholder="e.g., Raging sea storm" style="width:100%;" />
           </div>
         </div>
         <div>
           <label class="field-label">World Description &amp; Premise</label>
-          <textarea id="nwDesc" rows="3" style="width:100%;" placeholder="Describe the universe, setting history, tone, and overarching premise...">${hasActiveWorld ? world.description : ""}</textarea>
+          <textarea id="nwDesc" rows="3" style="width:100%;" placeholder="Describe the universe, setting history, tone, and overarching premise...">${isEditing ? world.description : ""}</textarea>
         </div>
         <div>
           <label class="field-label">World Simulation Rules &amp; Knowledge Gates</label>
-          <textarea id="nwRules" rows="3" style="width:100%;" placeholder="Define magic/physics laws, cultural baselines, or lore gates...">${hasActiveWorld ? world.world_rules : ""}</textarea>
+          <textarea id="nwRules" rows="3" style="width:100%;" placeholder="Define magic/physics laws, cultural baselines, or lore gates...">${isEditing ? world.world_rules : ""}</textarea>
         </div>
         <div>
           <label class="field-label">Opening First Message (Scene #0 Prose)</label>
-          <textarea id="nwFirstMsg" rows="4" style="width:100%;" placeholder="Write the opening sensory scene that begins the roleplay...">${hasActiveWorld ? world.first_message : ""}</textarea>
+          <textarea id="nwFirstMsg" rows="4" style="width:100%;" placeholder="Write the opening sensory scene that begins the roleplay...">${isEditing ? world.first_message : ""}</textarea>
         </div>
       </div>
 
@@ -899,15 +1215,15 @@ function renderWorldCardsManagerView(vp) {
         <div class="form-grid-3">
           <div>
             <label class="field-label">Protagonist Full Name</label>
-            <input id="nwProtName" value="${hasActiveWorld ? p.name : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
+            <input id="nwProtName" value="${isEditing ? p.name : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">POV Anchor</label>
-            <input id="nwPovAnchor" value="${hasActiveWorld ? p.pov_anchor : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
+            <input id="nwPovAnchor" value="${isEditing ? p.pov_anchor : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Mandatory Real-Actor Faceclaim</label>
-            <input id="nwFaceclaim" value="${hasActiveWorld ? p.faceclaim : ""}" placeholder="e.g., Abigail Cowen (auto-adds (younger) when minor)" style="width:100%;" />
+            <input id="nwFaceclaim" value="${isEditing ? p.faceclaim : ""}" placeholder="e.g., Abigail Cowen (auto-adds (younger) when minor)" style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
@@ -916,7 +1232,7 @@ function renderWorldCardsManagerView(vp) {
             <input id="nwProtGender" value="${p.gender || "female"}" style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">Ethnicity</label>
+            <label class="field-label">Ethnicity / Skin Color</label>
             <input id="nwProtEthnicity" value="${p.ethnicity || "white British"}" style="width:100%;" />
           </div>
           <div>
@@ -950,7 +1266,7 @@ function renderWorldCardsManagerView(vp) {
           The Variable Updater Agent &amp; Visual Agent automatically extract and update these dynamic variables over time from your First Message and every turn:
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
             <span class="pill-tag emerald">⏳ ingame_datetime &amp; day_of_week</span>
-            <span class="pill-tag emerald">🎂 protagonist_age (currently: ${v.custom?.protagonist_age ?? p.age})</span>
+            <span class="pill-tag emerald">🎂 protagonist_age (currently: ${v.custom?.protagonist_age ?? p.age ?? "auto-extracted"})</span>
             <span class="pill-tag emerald">👕 protagonist_garments (dynamic scene attire)</span>
             <span class="pill-tag emerald">🎒 protagonist_accessories (dynamic worn/held items)</span>
             <span class="pill-tag emerald">📍 macro_location &amp; micro_location</span>
@@ -1021,6 +1337,14 @@ function renderWorldCardsManagerView(vp) {
       </div>
     </div>
   `;
+
+  const btnBackToList = document.getElementById("btnBackToWorldsList");
+  if (btnBackToList) {
+    btnBackToList.addEventListener("click", () => {
+      worldCardsMode = "list";
+      renderWorldCardsManagerView(vp);
+    });
+  }
 
   // Sync draftCustomVars inputs
   const syncCustomVarsFromDom = () => {
@@ -1674,6 +1998,8 @@ window.addEventListener("DOMContentLoaded", async () => {
       document.querySelectorAll(".drawer-tab-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       activeDrawerTab = btn.getAttribute("data-dtab");
+      const body = document.getElementById("inspectorDrawerBody");
+      if (body) body.scrollTop = 0;
       renderInspectorDrawer();
     });
   });

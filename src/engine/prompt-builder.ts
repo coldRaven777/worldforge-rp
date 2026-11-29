@@ -20,16 +20,21 @@ export function formatCharacterVisualLine(
   positionOverride?: string
 ): string {
   const isNpc = "physical" in char;
-  const heightBuild = isNpc ? char.physical.height_build : char.height_build;
+  const rawHeightBuild = isNpc ? char.physical.height_build : char.height_build;
+  const hbParts = rawHeightBuild.split(",").map((s) => s.trim()).filter(Boolean);
+  const qualHeight = hbParts[0] || "average height";
+  const qualWeight = hbParts.slice(1).join(", ") || rawHeightBuild || "average build";
   const hair = isNpc ? char.physical.hair : char.hair;
   const eyes = isNpc ? char.physical.eyes : char.eyes;
+  const facialFeatures = isNpc && char.physical.facial_features ? `${char.physical.facial_features}, ${eyes}` : eyes;
   const marks = isNpc ? char.physical.distinguishing_marks : char.distinguishing_marks;
-  const garments = (isNpc ? char.visual_state.garments : char.garments).join("; ");
-  const accessories = (isNpc ? char.visual_state.accessories : char.accessories).join("; ");
+  const skinColor = char.ethnicity || "fair skin";
+  const garments = (isNpc ? char.visual_state.garments : char.garments).join("; ") || "none";
+  const accessories = (isNpc ? char.visual_state.accessories : char.accessories).join("; ") || "none";
   const position =
     positionOverride ?? (isNpc ? char.visual_state.current_position : "protagonist anchor");
 
-  return `${char.name}, ${char.age}, ${char.gender}, ${char.ethnicity}, face: ${char.faceclaim}, ${heightBuild}, ${hair}, ${eyes}, ${marks} — garments: ${garments} — accessories: ${accessories} — position: ${position}.`;
+  return `${char.name}, portrayed by ${char.faceclaim}, face: ${char.faceclaim}, ${char.age} years old, ${char.gender}, skin color: ${skinColor}, facial features: ${facialFeatures}${marks && marks !== "none" ? ` (${marks})` : ""}, height: ${qualHeight}, weight: ${qualWeight}, hair: ${hair} — clothes: ${garments} — accessories: ${accessories} — position: ${position}.`;
 }
 
 /**

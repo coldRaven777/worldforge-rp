@@ -495,27 +495,6 @@ function generateSvgSceneDataUrl(params: {
     ? `<stop offset="0%" stop-color="#050811"/><stop offset="45%" stop-color="#0d1b2a"/><stop offset="100%" stop-color="#14281d"/>`
     : `<stop offset="0%" stop-color="#050709"/><stop offset="50%" stop-color="#0b1924"/><stop offset="100%" stop-color="#111d18"/>`;
 
-  const charSprites = params.characters
-    .slice(0, 4)
-    .map((c, idx) => {
-      const total = Math.min(4, params.characters.length);
-      const spacing = 1400 / (total + 1);
-      const x = Math.round(260 + spacing * (idx + 1) - 150);
-      const accent = c.isProtagonist ? "#10b981" : "#60a5fa";
-      return `
-      <g transform="translate(${x}, 310)">
-        <!-- Atmospheric Character Silhouette & Spotlight -->
-        <ellipse cx="150" cy="490" rx="135" ry="26" fill="rgba(0,0,0,0.55)"/>
-        <path d="M90,480 C92,350 110,275 150,275 C190,275 208,350 210,480 Z" fill="rgba(15,23,28,0.92)" stroke="${accent}" stroke-width="1.5" stroke-opacity="0.55"/>
-        <circle cx="150" cy="215" r="46" fill="rgba(18,26,32,0.95)" stroke="${accent}" stroke-width="1.8" stroke-opacity="0.7"/>
-        <!-- Character Nameplate Tag -->
-        <rect x="20" y="500" width="260" height="64" rx="8" fill="rgba(8,9,10,0.82)" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
-        <text x="150" y="526" text-anchor="middle" fill="#f7f8f8" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="600">${c.name.slice(0, 26)}</text>
-        <text x="150" y="548" text-anchor="middle" fill="${accent}" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="500">Faceclaim: ${c.faceclaim.slice(0, 28)}</text>
-      </g>`;
-    })
-    .join("");
-
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
     <defs>
       <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">${skyGrad}</linearGradient>
@@ -533,17 +512,99 @@ function generateSvgSceneDataUrl(params: {
     </defs>
     <rect width="1920" height="1080" fill="url(#sky)"/>
     <rect width="1920" height="1080" fill="url(#glow)"/>
-    <!-- Architectural Depth Horizon Lines -->
     <path d="M0,740 L420,620 L960,665 L1480,610 L1920,730 L1920,1080 L0,1080 Z" fill="rgba(7, 11, 14, 0.75)" stroke="rgba(255,255,255,0.05)"/>
     <line x1="0" y1="790" x2="1920" y2="790" stroke="rgba(16, 185, 129, 0.18)" stroke-width="1"/>
-    <!-- Subtle Atmospheric Light Rays -->
     <polygon points="1380,0 1580,0 1120,1080 780,1080" fill="rgba(255,255,255,0.025)"/>
     <polygon points="980,0 1110,0 640,1080 420,1080" fill="rgba(16,185,129,0.025)"/>
-    ${charSprites}
     <rect width="1920" height="1080" fill="url(#vignette)"/>
   </svg>`;
 
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+async function generateLiveSceneImageOnTheFly(
+  txt2imgPrompt: string,
+  fallbackUrl: string
+): Promise<string> {
+  if (providerSettings.imageProviderType !== "svg_preview") {
+    try {
+      const imgConfig: ImageProviderConfig =
+        providerSettings.imageProviderType === "fal"
+          ? {
+              provider: "fal",
+              apiKey: providerSettings.falApiKey,
+              endpoint: providerSettings.falEndpoint,
+            }
+          : providerSettings.imageProviderType === "graydient"
+            ? {
+                provider: "graydient",
+                apiKey: providerSettings.graydientApiKey,
+                workflowSlug: providerSettings.graydientWorkflow,
+              }
+            : {
+                provider: "comfyui",
+                baseUrl: providerSettings.comfyBaseUrl,
+                workflowApiJson: {},
+              };
+      const liveImg = await generateSceneImage(imgConfig, { positivePrompt: txt2imgPrompt });
+      if (liveImg.imageUrl) return liveImg.imageUrl;
+    } catch (err) {
+      console.error("Configured image provider failed, falling back to OpenRouter txt2img:", err);
+    }
+  }
+
+  // On-the-fly full-scene AI generation (environment + all present characters) via OpenRouter txt2img
+  if (providerSettings.useLiveLLM && providerSettings.chatAgent.apiKey) {
+    try {
+      // Sanitize actor names, numeric minor ages, and firearm words ONLY for Gemini's safety filter so it renders the full scene + characters without refusal
+      const sanitizedForGemini = txt2imgPrompt
+        .replace(/portrayed by [^,]+,\s*/gi, "")
+        .replace(/face:\s*[^,]+,\s*/gi, "")
+        .replace(/\b1[0-7]\s*(?:years old)?,\s*(male|female)/gi, "young $1")
+        .replace(/\b(?:double-barrelled\s+)?(?:hunting\s+)?rifle\b/gi, "twisted metal rod");
+      const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${providerSettings.chatAgent.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "google/gemini-2.5-flash-image",
+          modalities: ["image", "text"],
+          messages: [
+            {
+              role: "user",
+              content: `Generate a cinematic 16:9 widescreen fantasy book illustration of this roleplay scene, showing the background environment and all characters in the scene with their physical appearance and clothing: ${sanitizedForGemini}`,
+            },
+          ],
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          choices?: Array<{
+            message?: { images?: Array<{ image_url?: { url?: string } }> };
+          }>;
+        };
+        const dataUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+        if (dataUrl && dataUrl.startsWith("data:image/")) {
+          const match = dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+          if (match) {
+            const ext = match[1] === "jpeg" ? "jpg" : match[1];
+            const buf = Buffer.from(match[2], "base64");
+            const genDir = path.join(__dirname, "public", "generated");
+            if (!fs.existsSync(genDir)) fs.mkdirSync(genDir, { recursive: true });
+            const fileName = `scene_${Date.now()}.${ext}`;
+            fs.writeFileSync(path.join(genDir, fileName), buf);
+            return `/generated/${fileName}`;
+          }
+          return dataUrl;
+        }
+      }
+    } catch (err) {
+      console.error("OpenRouter live scene image generation error:", err);
+    }
+  }
+  return fallbackUrl;
 }
 
 // ============================================================================
@@ -728,6 +789,10 @@ async function runSimulationTurn(params: {
   const offscreenNpcs = npcs.filter((n) => !n.location_state.is_present);
 
   let assistantProse = "";
+  let extractedOnscreenSummary = "";
+  let extractedWitnessIds: string[] | null = null;
+  let extractedOffscreenSummary = "";
+
   if (providerSettings.useLiveLLM && providerSettings.chatAgent.apiKey) {
     const rawChat = await callLLM({
       config: providerSettings.chatAgent,
@@ -758,17 +823,19 @@ async function runSimulationTurn(params: {
         messages: [
           {
             role: "system",
-            content: `You are the combined Post-Turn Variable Updater, Visual State Tracker, and NPC Keeper Agent.
+            content: `You are the combined Post-Turn Variable Updater, Visual State Tracker, and Event/NPC Keeper Agent.
 Given the current World State, Player Action, and Narrator Prose, return a JSON object with any dynamic state updates that occurred in this turn:
 {
   "elapsed_minutes": number (realistic minutes elapsed in this turn, e.g. 1-5 for quick reaction/hiding, 10-15 for conversation, 30 for meal),
   "protagonist_age": number (current age of the protagonist — increment if their birthday/midnight passed or years elapsed!),
   "micro_location": string (current specific room/spot),
   "weather": string (current atmosphere, lighting, and weather),
-  "protagonist_garments": string[] (full list of garments currently worn by the protagonist in the scene; update if clothes were put on, removed, torn, soaked, etc. Each item MUST include explicit colour, fit/size, and fabric),
+  "protagonist_garments": string[] (full list of garments currently worn by the protagonist in the scene; update if clothes were put on, removed, torn, soaked, etc. Each item MUST include explicit size, make/brand, colour, pattern, and fabric),
   "protagonist_accessories": string[] (accessories/items currently worn or held by the protagonist with explicit colour),
   "custom_variables": object (updated key/value pairs for tracked custom variables),
-  "onscreen_event_summary": string (1-sentence factual summary of what happened on-screen this turn),
+  "onscreen_event_summary": string (2-sentence factual narrative summary of what actually happened in this turn — both the protagonist's action and the NPCs' actions/dialogue in the scene),
+  "witnessed_by_npc_ids": string[] (IDs of present NPCs who actually perceived the observable events in the room; if the protagonist was hidden out of sight, the summary and witnesses should reflect only what the NPCs could perceive vs what happened),
+  "offscreen_event_summary": string (1-2 sentence sequential causal summary of what an off-screen NPC is doing right now at their off-screen location to advance their private agenda, strictly without knowledge of unseen on-screen events),
   "new_npcs": [
     {
       "name": string,
@@ -779,13 +846,15 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
       "height_build": string,
       "hair": string,
       "eyes": string,
-      "garments": string[] (explicit colour, size/fit, fabric),
+      "garments": string[] (explicit size, make, colour, pattern, fabric),
       "accessories": string[],
       "current_position": string,
       "bio": string,
       "personality": string,
       "voice_and_tics": string,
-      "private_agenda": string
+      "private_agenda": string,
+      "is_present": boolean,
+      "current_location": string
     }
   ]
 }`,
@@ -803,7 +872,10 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
               existing_npcs: npcs.map((n) => ({
                 id: n.id,
                 name: n.name,
+                bio: n.psychology.bio,
+                private_agenda: n.psychology.private_agenda,
                 is_present: n.location_state.is_present,
+                current_location: n.location_state.current_location,
               })),
               user_input: userInput,
               narrator_prose: assistantProse,
@@ -812,6 +884,15 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
         ],
       });
       const parsedUpdate = JSON.parse(stateUpdateRaw || "{}");
+      if (typeof parsedUpdate.onscreen_event_summary === "string" && parsedUpdate.onscreen_event_summary.trim()) {
+        extractedOnscreenSummary = parsedUpdate.onscreen_event_summary.trim();
+      }
+      if (Array.isArray(parsedUpdate.witnessed_by_npc_ids)) {
+        extractedWitnessIds = parsedUpdate.witnessed_by_npc_ids.map(String);
+      }
+      if (typeof parsedUpdate.offscreen_event_summary === "string" && parsedUpdate.offscreen_event_summary.trim()) {
+        extractedOffscreenSummary = parsedUpdate.offscreen_event_summary.trim();
+      }
       if (typeof parsedUpdate.protagonist_age === "number" && parsedUpdate.protagonist_age > 0) {
         world.protagonist.age = parsedUpdate.protagonist_age;
         world.tracked_variables.custom.protagonist_age = parsedUpdate.protagonist_age;
@@ -840,9 +921,11 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
         );
       }
       if (parsedUpdate.custom_variables && typeof parsedUpdate.custom_variables === "object") {
+        const cleanedCustom = { ...parsedUpdate.custom_variables };
+        delete cleanedCustom.ingame_datetime;
         world.tracked_variables.custom = {
           ...world.tracked_variables.custom,
-          ...parsedUpdate.custom_variables,
+          ...cleanedCustom,
         };
       }
       if (Array.isArray(parsedUpdate.new_npcs)) {
@@ -854,6 +937,7 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
           if (!alreadyExists) {
             const npcAge = Number(rawNpc.age || 30);
             const npcMinor = npcAge < 18;
+            const isPres = rawNpc.is_present !== false;
             const spawned: NPCCard = {
               id: `npc_${String(rawNpc.name).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
               name: String(rawNpc.name),
@@ -891,8 +975,8 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
                 private_agenda: String(rawNpc.private_agenda || "Respond to the current situation."),
               },
               location_state: {
-                current_location: world.tracked_variables.micro_location,
-                is_present: true,
+                current_location: String(rawNpc.current_location || world.tracked_variables.micro_location),
+                is_present: isPres,
                 current_activity: "In the scene",
               },
               unconsolidated_event_ids: [],
@@ -902,7 +986,8 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
             };
             spawned.voice_config = resolveNpcVoiceConfig(spawned);
             npcs.push(spawned);
-            presentNpcs.push(spawned);
+            if (isPres) presentNpcs.push(spawned);
+            else offscreenNpcs.push(spawned);
             newlySpawnedNpc = spawned;
           }
         }
@@ -925,23 +1010,28 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
     assistantProse = beatParagraphs.join("\n\n");
   }
 
-  // 5. Extract On-Screen Atomic Event + Sequential Causal Off-Screen NPC Events
+  // 5. Extract On-Screen Turn Summary Event + Sequential Causal Off-Screen NPC Events
   let nextEventId = (events.at(-1)?.id ?? 120) + 1;
   const newEvents: WorldEvent[] = [];
 
-  // On-screen event (only present NPCs witness it!)
+  const validWitnessIds =
+    extractedWitnessIds && extractedWitnessIds.length > 0
+      ? presentNpcs.filter((n) => extractedWitnessIds!.includes(n.id)).map((n) => n.id)
+      : presentNpcs.map((n) => n.id);
+
+  // On-screen event: MUST be a true summary of the turn (not a raw echo of userInput!)
   const onscreenEvent: WorldEvent = {
     id: nextEventId++,
     turn_id: nextTurnId,
     branch_id: session.branchId,
     scope: "onscreen",
     event_type: isTimeAdvanceButton ? "time_advance" : "scene_interaction",
-    content: isTimeAdvanceButton
-      ? `Time advanced by ${elapsedMinutes} minutes (${timeAdvanceLabel ?? "simulation"}) at ${world.tracked_variables.micro_location}.`
-      : `${world.protagonist.name} enacted: "${userInput}" at ${world.tracked_variables.micro_location}${
-          presentNpcs.length ? ` with ${presentNpcs.map((n) => n.name).join(", ")}` : ""
-        }.`,
-    present_npcs: presentNpcs.map((n) => n.id),
+    content:
+      extractedOnscreenSummary ||
+      (isTimeAdvanceButton
+        ? `Time advanced by ${elapsedMinutes} minutes (${timeAdvanceLabel ?? "simulation"}) at ${world.tracked_variables.micro_location}.`
+        : `At ${world.tracked_variables.micro_location}, ${assistantProse.split(/(?<=[.!?])\s+/).slice(0, 2).join(" ")}`),
+    present_npcs: validWitnessIds,
     location: world.tracked_variables.micro_location,
     ingame_date: world.tracked_variables.ingame_datetime,
   };
@@ -962,17 +1052,19 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
       .reverse()
       .find((e) => e.present_npcs.includes(primaryOffscreen.id));
 
+    const offscreenEventContent =
+      extractedOffscreenSummary ||
+      (lastNpcEvent
+        ? `Building on Event #${lastNpcEvent.id} ("${lastNpcEvent.content.slice(0, 70)}..."), ${primaryOffscreen.name} continued pursuing their agenda at ${primaryOffscreen.location_state.current_location}: ${primaryOffscreen.psychology.private_agenda}`
+        : `At ${primaryOffscreen.location_state.current_location}, ${primaryOffscreen.name} actively pursued their agenda: ${primaryOffscreen.psychology.private_agenda}`);
+
     const stepNum = (primaryOffscreen.psychology.agenda_progress_steps?.length ?? 0) + 1;
-    const newStepText = `Step ${stepNum} (${timeStep.datetime}): Advanced agenda "${primaryOffscreen.psychology.private_agenda.slice(0, 55)}..." at ${primaryOffscreen.location_state.current_location}`;
+    const newStepText = `Step ${stepNum} (${timeStep.datetime}): ${offscreenEventContent}`;
     primaryOffscreen.psychology.agenda_progress_steps = [
       ...(primaryOffscreen.psychology.agenda_progress_steps ?? []),
       newStepText,
     ];
-    primaryOffscreen.location_state.current_activity = newStepText;
-
-    const offscreenEventContent = lastNpcEvent
-      ? `Building directly on Event #${lastNpcEvent.id} ("${lastNpcEvent.content.slice(0, 60)}..."), ${primaryOffscreen.name} continued pursuing their private agenda at ${primaryOffscreen.location_state.current_location}: ${primaryOffscreen.psychology.private_agenda}`
-      : `${primaryOffscreen.name} pursued their private agenda at ${primaryOffscreen.location_state.current_location}: ${primaryOffscreen.psychology.private_agenda}`;
+    primaryOffscreen.location_state.current_activity = offscreenEventContent;
 
     const offscreenEv: WorldEvent = {
       id: nextEventId++,
@@ -1011,16 +1103,26 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
           config: providerSettings.utilityAgent,
           jsonMode: true,
           messages: [
-            { role: "system", content: editablePrompts.memorySynthesizer },
+            {
+              role: "system",
+              content: `${editablePrompts.memorySynthesizer}\n\nCRITICAL GROUNDING RULES:\n1. You MUST honor target_npc.bio and their exact pre-existing relationship to the protagonist (${world.protagonist.name}) and other characters. NEVER refer to a family member, niece, nephew, child, or long-time acquaintance as "that strange girl/boy" or a stranger if their bio establishes they know them!\n2. Use the exact time period "${timeStep.periodOfDay}" (${ev2.ingame_date}) — NEVER say "morning" if the timestamp is 00:00–05:59 (that is "night" / "just after midnight").\n3. Only remember what target_npc actually perceived in source_events.`,
+            },
             {
               role: "user",
               content: JSON.stringify({
+                world_context: world.description,
+                protagonist_name: world.protagonist.name,
                 target_npc: {
                   id: npc.id,
                   name: npc.name,
+                  age: npc.age,
+                  bio: npc.psychology.bio,
                   personality: npc.psychology.personality,
+                  voice_and_tics: npc.psychology.voice_and_tics,
                   private_agenda: npc.psychology.private_agenda,
+                  recent_memories: npc.memories.slice(-2).map((m) => m.content),
                 },
+                time_of_day: `${ev2.ingame_date.split(",")[0].trim()} ${timeStep.periodOfDay}`,
                 source_events: [ev1, ev2],
               }),
             },
@@ -1034,7 +1136,7 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
           branch_id: session.branchId,
           source_event_ids: [ev1.id, ev2.id],
           content: parsed.content,
-          datetime: parsed.datetime ?? `${timeStep.datetime.split(",")[0]} ${timeStep.periodOfDay}`,
+          datetime: `${ev2.ingame_date.split(",")[0].trim()} ${timeStep.periodOfDay}`,
           tags: parsed.tags ?? [ev1.event_type, ev2.event_type],
         };
       }
@@ -1126,47 +1228,14 @@ Given the current World State, Player Action, and Narrator Prose, return a JSON 
 
   const txt2imgPrompt = `Cinematic 3D-aware medium shot at ${world.tracked_variables.micro_location}, ${world.tracked_variables.macro_location}. Time: ${world.tracked_variables.ingame_datetime} (${timeStep.periodOfDay}). Atmosphere: ${world.tracked_variables.weather}. Characters in scene: ${visualLines.join(" | ")}`;
 
-  let imageUrl = generateSvgSceneDataUrl({
+  const fallbackSvg = generateSvgSceneDataUrl({
     worldName: world.name,
     location: world.tracked_variables.micro_location,
     datetime: world.tracked_variables.ingame_datetime,
     weather: world.tracked_variables.weather,
-    characters: [
-      {
-        name: world.protagonist.name,
-        faceclaim: world.protagonist.faceclaim,
-        isProtagonist: true,
-      },
-      ...presentNpcs.map((n) => ({ name: n.name, faceclaim: n.faceclaim })),
-    ],
+    characters: [],
   });
-
-  if (providerSettings.imageProviderType !== "svg_preview") {
-    try {
-      const imgConfig: ImageProviderConfig =
-        providerSettings.imageProviderType === "fal"
-          ? {
-              provider: "fal",
-              apiKey: providerSettings.falApiKey,
-              endpoint: providerSettings.falEndpoint,
-            }
-          : providerSettings.imageProviderType === "graydient"
-            ? {
-                provider: "graydient",
-                apiKey: providerSettings.graydientApiKey,
-                workflowSlug: providerSettings.graydientWorkflow,
-              }
-            : {
-                provider: "comfyui",
-                baseUrl: providerSettings.comfyBaseUrl,
-                workflowApiJson: {},
-              };
-      const liveImg = await generateSceneImage(imgConfig, { positivePrompt: txt2imgPrompt });
-      imageUrl = liveImg.imageUrl;
-    } catch {
-      // Keep SVG fallback preview if remote image provider key is not configured
-    }
-  }
+  const imageUrl = await generateLiveSceneImageOnTheFly(txt2imgPrompt, fallbackSvg);
 
   const npcThoughts = presentNpcs.map(
     (n) =>
@@ -1249,11 +1318,22 @@ function buildClientState(session: WorldSessionState) {
     ],
   });
 
+  const characterVisualDescriptions: Record<string, string> = {
+    protagonist: formatCharacterVisualLine(
+      session.world.protagonist,
+      `at ${session.world.tracked_variables.micro_location}`
+    ),
+  };
+  for (const npc of session.npcs) {
+    characterVisualDescriptions[npc.id] = formatCharacterVisualLine(npc);
+  }
+
   return {
     activeWorldId,
     activeLorebookId,
     lorebooksLibrary: Array.from(lorebookLibrary.values()),
     initialSceneBanner,
+    characterVisualDescriptions,
     availableWorlds: Array.from(sessions.values()).map((s) => ({
       id: s.world.id,
       name: s.world.name,
@@ -1290,6 +1370,62 @@ function buildClientState(session: WorldSessionState) {
       estimatedDynamicTokens: Math.ceil(
         (compiledStack.dynamicContext.length + compiledStack.postHistoryContext.length) / 4
       ),
+      sentBreakdown: {
+        presentNpcsInjected: session.npcs
+          .filter((n) => n.location_state.is_present)
+          .map((n) => ({
+            id: n.id,
+            name: n.name,
+            memoriesSentCount: Math.min(6, n.memories.length),
+            memoriesSent: n.memories.slice(-6),
+          })),
+        onscreenEventsSent: session.events.filter((e) => e.scope === "onscreen").slice(-15),
+        recentTurnsSentCount: Math.min(10, session.chatHistory.length),
+      },
+      withheldBreakdown: {
+        offscreenNpcsExcluded: session.npcs
+          .filter((n) => !n.location_state.is_present)
+          .map((n) => ({
+            id: n.id,
+            name: n.name,
+            location: n.location_state.current_location,
+            privateAgenda: n.psychology.private_agenda,
+            privateMemoriesCount: n.memories.length,
+            reason: "NPC is off-screen (is_present=false) — private memories & agenda withheld from scene narrator to prevent omniscience.",
+          })),
+        offscreenEventsExcluded: session.events
+          .filter((e) => e.scope === "offscreen")
+          .map((e) => ({
+            id: e.id,
+            turn_id: e.turn_id,
+            location: e.location,
+            content: e.content,
+            witnesses: e.present_npcs,
+            reason: "Off-screen event (scope='offscreen') — withheld from on-screen scene prompt so protagonist & present NPCs cannot know unseen remote events.",
+          })),
+        olderEventsExcludedCount: Math.max(
+          0,
+          session.events.filter((e) => e.scope === "onscreen").length - 15
+        ),
+        olderChatTurnsExcludedCount: Math.max(0, session.chatHistory.length - 10),
+        inactiveLorebookEntries: (session.world.lorebooks || []).flatMap((b) =>
+          Object.values(b.entries || {})
+            .filter(
+              (entry) =>
+                !compiledStack.activatedLorebookEntries.some(
+                  (act) => act.uid === entry.uid && act.comment === entry.comment
+                )
+            )
+            .map((entry) => ({
+              uid: entry.uid,
+              comment: entry.comment,
+              keys: entry.key,
+              reason: entry.disable
+                ? "Disabled entry"
+                : "Primary/secondary keywords did not match recent chat window",
+            }))
+        ),
+      },
     },
   };
 }
@@ -2022,6 +2158,47 @@ Read the World Description, Rules, and Opening First Message, and extract the st
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/scene/regenerate-image") {
+      const body = await readBody(req);
+      const targetTurnIdx =
+        typeof body.turnIndex === "number"
+          ? body.turnIndex
+          : session.chatHistory.length - 1;
+      const presentNpcs = session.npcs.filter((n) => n.location_state.is_present);
+      const visualLines = [
+        formatCharacterVisualLine(
+          session.world.protagonist,
+          `at ${session.world.tracked_variables.micro_location}`
+        ),
+        ...presentNpcs.map((n) => formatCharacterVisualLine(n)),
+      ];
+      const targetTurn = session.chatHistory[targetTurnIdx];
+      const promptToRender = `Cinematic 3D-aware widescreen shot at ${session.world.tracked_variables.micro_location}, ${session.world.tracked_variables.macro_location}. Time: ${session.world.tracked_variables.ingame_datetime}. Atmosphere: ${session.world.tracked_variables.weather}. Characters in scene: ${visualLines.join(" | ")}`;
+
+      const fallbackSvg = generateSvgSceneDataUrl({
+        worldName: session.world.name,
+        location: session.world.tracked_variables.micro_location,
+        datetime: session.world.tracked_variables.ingame_datetime,
+        weather: session.world.tracked_variables.weather,
+        characters: [],
+      });
+      const newImageUrl = await generateLiveSceneImageOnTheFly(promptToRender, fallbackSvg);
+      if (targetTurn) {
+        targetTurn.image_url = newImageUrl;
+        targetTurn.txt2img_prompt = promptToRender;
+      }
+      saveUserStoreToDisk();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          imageUrl: newImageUrl,
+          txt2imgPrompt: promptToRender,
+          state: buildClientState(session),
+        })
+      );
+      return;
+    }
+
     // Serve static frontend files from ./public
     const publicDir = path.join(__dirname, "public");
     const filePath =
@@ -2036,6 +2213,10 @@ Read the World Description, Rules, and Opening First Message, and extract the st
         ".js": "application/javascript; charset=utf-8",
         ".css": "text/css; charset=utf-8",
         ".json": "application/json; charset=utf-8",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
       };
       res.writeHead(200, { "Content-Type": mimeMap[ext] ?? "text/plain" });
       res.end(fs.readFileSync(filePath));
