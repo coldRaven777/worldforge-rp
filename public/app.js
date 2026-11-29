@@ -207,8 +207,8 @@ function renderDashboardView(vp) {
                         <span class="pill-tag">${w.npcCount} NPCs</span>
                       </div>
                     </div>
-                    <div style="display:flex;gap:8px;">
-                      <button class="btn-emerald btn-resume-world" data-world-id="${w.id}" style="flex:1;justify-content:center;">▶ Resume Roleplay</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button class="btn-emerald btn-resume-world" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">▶ Resume Roleplay</button>
                       <button class="btn-reset-world" data-world-id="${w.id}" title="Reset campaign back to Turn #0">↺ Reset</button>
                     </div>
                   </div>`
@@ -245,8 +245,8 @@ function renderDashboardView(vp) {
                         <span class="pill-tag">🕛 ${w.ingameDatetime}</span>
                       </div>
                     </div>
-                    <div style="display:flex;gap:8px;">
-                      <button class="btn-emerald btn-start-world" data-world-id="${w.id}" style="flex:1;justify-content:center;">▶ Start New Roleplay</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                      <button class="btn-emerald btn-start-world" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">▶ Start New Roleplay</button>
                       <button class="btn-edit-world" data-world-id="${w.id}">Edit Card</button>
                     </div>
                   </div>`
@@ -1062,12 +1062,12 @@ function renderWorldCardsManagerView(vp) {
                         <span class="pill-tag">🕛 ${w.ingameDatetime}</span>
                       </div>
                     </div>
-                    <div style="display:flex;gap:8px;margin-top:6px;">
-                      <button class="btn-emerald btn-wc-play" data-world-id="${w.id}" style="flex:1;justify-content:center;">
+                    <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">
+                      <button class="btn-emerald btn-wc-play" data-world-id="${w.id}" style="flex:1;min-width:140px;justify-content:center;">
                         ${w.hasStarted ? "▶ Resume Roleplay" : "▶ Start Roleplay"}
                       </button>
-                      <button class="btn-wc-edit" data-world-id="${w.id}">✏️ Edit Card</button>
-                      <button class="btn-wc-delete" data-world-id="${w.id}" style="color:#f87171;">🗑️ Delete</button>
+                      <button class="btn-wc-edit" data-world-id="${w.id}" style="flex:0 0 auto;">✏️ Edit Card</button>
+                      <button class="btn-wc-delete" data-world-id="${w.id}" style="flex:0 0 auto;color:#f87171;">🗑️ Delete</button>
                     </div>
                   </div>`
                   )

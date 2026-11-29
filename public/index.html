@@ -73,22 +73,25 @@
        PERSISTENT TOP NAVBAR (Across Dashboard, VN Stage & All Managers)
        ========================================================================= */
     .top-navbar {
-      height: 52px;
+      min-height: 52px;
       background: rgba(10, 11, 13, 0.92);
       backdrop-filter: blur(16px);
       border-bottom: 1px solid var(--border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 20px;
+      gap: 12px;
+      padding: 6px 20px;
       z-index: 60;
       flex-shrink: 0;
+      overflow-x: auto;
     }
 
     .nav-left, .nav-center, .nav-right {
       display: flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
     }
 
     .brand-mark {
@@ -271,7 +274,7 @@
 
     .grid-cards {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
       gap: 16px;
     }
 
@@ -285,6 +288,8 @@
       justify-content: space-between;
       gap: 16px;
       transition: all 0.16s ease;
+      box-sizing: border-box;
+      overflow: hidden;
     }
 
     .world-card-tile:hover {
