@@ -53,51 +53,48 @@ const defaultVariableEventPrompt = readText("prompts/agents/variable-event-agent
 const defaultMemorySynthPrompt = readText("prompts/agents/memory-synthesizer.md");
 const defaultOffscreenDiaryPrompt = readText("prompts/agents/offscreen-diary-agent.md");
 
-const worldBarreiro = readJson<WorldCard>("examples/worlds/worldline-zero-barreiro.world.json");
-const worldHogwarts = readJson<WorldCard>("examples/worlds/hogwarts-au-1991.world.json");
-const hogwartsLorebook = importSillyTavernLorebook(
-  readJson<Record<string, unknown>>("examples/lorebooks/hogwarts-1991.lorebook.json")
-);
-worldHogwarts.lorebooks = [hogwartsLorebook];
-worldBarreiro.lorebooks = [
-  importSillyTavernLorebook({
-    name: "Worldline Zero — Kerr Physics & Barreiro Lorebook",
-    description: "Core SillyTavern-compatible World Info for Barreiro & Kerr black hole divergence.",
-    scanDepth: 4,
-    tokenBudget: 1024,
-    recursiveScanning: true,
-    entries: {
-      "100": {
-        uid: 100,
-        key: ["kerr", "anomaly", "microwave", "crt", "worldline"],
-        keysecondary: [],
-        comment: "🔵 Constant — Kerr Dual-Singularity Mechanics",
-        content:
-          "Firing the modified Daewoo microwave and Sony Trinitron CRT deflection coils in phase inside a localized gravitational micro-anomaly generates a paired Kerr ring singularity capable of displacing a vehicle across worldlines (tracked by UUIDv4 Z-variables).",
-        constant: true,
-        selective: false,
-        selectiveLogic: 0,
-        order: 100,
-        position: 0,
-        disable: false,
-      },
-      "201": {
-        uid: 201,
-        key: ["ferry", "tagus", "terreiro do paço", "docks", "tasca"],
-        keysecondary: [],
-        comment: "🟢 Location — Barreiro Ferry Terminal & Docks",
-        content:
-          "The Barreiro fluvial terminal connects the industrial south bank of the Tagus River to Lisbon via twin-hull Soflusa ferries. Along the concrete docks sit weathered tascas where dockworkers, mechanics, and local debt collectors gather.",
-        constant: false,
-        selective: true,
-        selectiveLogic: 0,
-        order: 200,
-        position: 1,
-        disable: false,
-      },
-    },
-  }),
+const DEFAULT_VARIABLE_DEFINITIONS: WorldCard["variable_definitions"] = [
+  {
+    key: "vitals.hunger",
+    type: "ladder",
+    rungs: ["Sated", "Full", "Peckish", "Hungry", "Ravenous", "Starving"],
+    rule: "Advances by elapsed time x physical exertion; resets on meals.",
+  },
+  {
+    key: "vitals.energy",
+    type: "ladder",
+    rungs: ["Rested", "OK", "Tired", "Weary", "Collapsing"],
+    rule: "Decays over waking hours; resets on sleep.",
+  },
+  {
+    key: "vitals.hygiene",
+    type: "ladder",
+    rungs: ["Fresh", "Clean", "OK", "Sweaty", "Filthy"],
+    rule: "Decays with physical activity, heat, and time; socially noticed by NPCs.",
+  },
+  {
+    key: "vitals.bladder_bowel",
+    type: "ladder",
+    rungs: ["Fine", "Need", "Urgent", "Emergency"],
+    rule: "Advances over hours and after meals/drinks.",
+  },
+  {
+    key: "vitals.arousal",
+    type: "ladder",
+    rungs: ["Unaroused", "Curious", "Receptive", "Aching"],
+    rule: "Shifts contextually.",
+  },
+  {
+    key: "vitals.health",
+    type: "ladder",
+    rungs: ["Healthy", "Sore", "Injured/Ill", "Critical"],
+    rule: "Named conditions persist until realistically treated.",
+  },
 ];
+
+// Standalone Global Lorebook Library (Create, Select, Import, Edit, Export)
+const lorebookLibrary = new Map<string, SillyTavernLorebook & { id: string }>();
+let activeLorebookId: string = "";
 
 export interface WorldSessionState {
   world: WorldCard;
@@ -114,6 +111,58 @@ export interface WorldSessionState {
 }
 
 const sessions = new Map<string, WorldSessionState>();
+
+function createBlankWorldTemplate(): WorldCard {
+  return {
+    id: "world_template_blank",
+    name: "Untitled World Card",
+    version: "1.0.0",
+    author: "User",
+    description: "",
+    world_rules: "",
+    protagonist: {
+      id: "char_protagonist",
+      name: "Protagonist",
+      pov_anchor: "the protagonist",
+      age: 25,
+      gender: "male",
+      ethnicity: "European",
+      faceclaim: "Henry Cavill",
+      height_build: "tall, athletic build",
+      hair: "short dark-brown hair",
+      eyes: "blue eyes",
+      distinguishing_marks: "none",
+      garments: [
+        "charcoal-grey wool coat (size L, regular fit, unbranded, solid)",
+        "white cotton crewneck t-shirt (size L, regular fit, solid)",
+        "dark-blue denim jeans (size L, straight fit, Levi's, solid)",
+        "black leather boots",
+      ],
+      accessories: ["silver wristwatch on left wrist"],
+    },
+    tracked_variables: {
+      ingame_datetime: "01-01-2025, 09:00",
+      day_of_week: "Wednesday",
+      time_mode: "live",
+      macro_location: "Starting Region",
+      micro_location: "Starting Location",
+      weather: "Clear morning sky, crisp air",
+      vitals: {
+        hunger: "Full",
+        energy: "Rested",
+        hygiene: "Fresh",
+        bladder_bowel: "Fine",
+        arousal: "Unaroused",
+        health: "Healthy",
+      },
+      custom: {},
+    },
+    variable_definitions: structuredClone(DEFAULT_VARIABLE_DEFINITIONS),
+    seed_npcs: [],
+    lorebooks: [],
+    first_message: "The simulation begins.",
+  };
+}
 
 function initSession(card: WorldCard, hasStarted = false): WorldSessionState {
   const clonedCard = structuredClone(card);
@@ -153,10 +202,9 @@ function initSession(card: WorldCard, hasStarted = false): WorldSessionState {
   return state;
 }
 
-sessions.set(worldBarreiro.id, initSession(worldBarreiro));
-sessions.set(worldHogwarts.id, initSession(worldHogwarts));
-
-let activeWorldId = worldBarreiro.id;
+// Start with ZERO pre-installed worlds so the user only sees worlds they create or import!
+let activeWorldId = "";
+let fallbackSession = initSession(createBlankWorldTemplate(), false);
 
 let editablePrompts = {
   systemPrompt: defaultSystemPrompt,
@@ -927,6 +975,8 @@ function buildClientState(session: WorldSessionState) {
 
   return {
     activeWorldId,
+    activeLorebookId,
+    lorebooksLibrary: Array.from(lorebookLibrary.values()),
     initialSceneBanner,
     availableWorlds: Array.from(sessions.values()).map((s) => ({
       id: s.world.id,
@@ -995,7 +1045,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    const session = sessions.get(activeWorldId)!;
+    const session = sessions.get(activeWorldId) ?? fallbackSession;
 
     if (req.method === "GET" && url.pathname === "/api/state") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1018,8 +1068,7 @@ const server = http.createServer(async (req, res) => {
         targetSession.lastPlayedAt = new Date().toISOString();
       }
       if (body.resetCampaign === true) {
-        const freshCard = targetId === worldHogwarts.id ? worldHogwarts : targetId === worldBarreiro.id ? worldBarreiro : targetSession.world;
-        const fresh = initSession(freshCard, Boolean(body.startCampaign ?? false));
+        const fresh = initSession(targetSession.world, Boolean(body.startCampaign ?? false));
         sessions.set(targetId, fresh);
       }
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1027,41 +1076,87 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/world/delete") {
+      const body = await readBody(req);
+      const targetId = String(body.worldId ?? "");
+      sessions.delete(targetId);
+      if (activeWorldId === targetId) {
+        activeWorldId = Array.from(sessions.keys())[0] ?? "";
+      }
+      const nextSess = sessions.get(activeWorldId) ?? fallbackSession;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(nextSess)));
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/world/create") {
       const body = await readBody(req);
-      const id = `world_custom_${Date.now()}`;
+      const id = String(body.id || `world_${Date.now()}`);
+      const isMinor = Number(body.protagonist_age || 25) < 18;
+      const garmentsInput = Array.isArray(body.garments)
+        ? body.garments.map(String).filter(Boolean)
+        : String(body.garments_text || "charcoal-grey cotton jacket (size L, regular fit, unbranded, solid)\ndark-blue denim jeans (size L, straight fit, Levi's, solid)")
+            .split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean);
+      const accessoriesInput = Array.isArray(body.accessories)
+        ? body.accessories.map(String).filter(Boolean)
+        : String(body.accessories_text || "silver wristwatch on left wrist")
+            .split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+      const customVars: Record<string, unknown> =
+        typeof body.custom_variables === "object" && body.custom_variables !== null
+          ? (body.custom_variables as Record<string, unknown>)
+          : {};
+
+      const customVarDefs: WorldCard["variable_definitions"] = Array.isArray(body.variable_definitions)
+        ? (body.variable_definitions as WorldCard["variable_definitions"])
+        : [...DEFAULT_VARIABLE_DEFINITIONS];
+
+      const attachedBookIds = Array.isArray(body.attached_lorebook_ids)
+        ? body.attached_lorebook_ids.map(String)
+        : [];
+      const attachedBooks = attachedBookIds
+        .map((bid) => lorebookLibrary.get(bid))
+        .filter((b): b is SillyTavernLorebook & { id: string } => Boolean(b));
+
       const newCard: WorldCard = {
         id,
-        name: String(body.name || "New Custom World"),
+        name: String(body.name || "Untitled World"),
         version: "1.0.0",
-        author: "Miguel",
+        author: "User",
         description: String(body.description || "A custom roleplaying universe."),
         world_rules: String(body.world_rules || "Realistic world simulation with autonomous NPCs."),
         protagonist: {
           id: "char_protagonist",
-          name: String(body.protagonist_name || "Miguel Borges"),
-          pov_anchor: String(body.pov_anchor || "the borges"),
-          age: Number(body.protagonist_age || 38),
+          name: String(body.protagonist_name || "Protagonist"),
+          pov_anchor: String(body.pov_anchor || "the protagonist"),
+          age: Number(body.protagonist_age || 25),
           gender: String(body.protagonist_gender || "male"),
-          ethnicity: String(body.protagonist_ethnicity || "white Portuguese"),
-          faceclaim: enforceFaceclaimLock(String(body.protagonist_faceclaim || "Brendan Fraser"), "Brendan Fraser", false),
-          height_build: "tall, broad build",
-          hair: "messy brown hair",
-          eyes: "brown eyes",
-          distinguishing_marks: "glasses",
-          garments: [
-            "charcoal-grey cotton jacket (size XL, regular fit, unbranded, solid)",
-            "dark-blue denim jeans (size XL, straight fit, Levi's, solid)",
-          ],
-          accessories: ["black rectangular acetate-frame glasses"],
+          ethnicity: String(body.protagonist_ethnicity || "European"),
+          faceclaim: enforceFaceclaimLock(
+            String(body.protagonist_faceclaim || "Henry Cavill"),
+            "Henry Cavill",
+            isMinor
+          ),
+          height_build: String(body.height_build || "tall, athletic build"),
+          hair: String(body.hair || "short dark hair"),
+          eyes: String(body.eyes || "blue eyes"),
+          distinguishing_marks: String(body.distinguishing_marks || "none"),
+          garments: enforceGarmentListSpecificity(garmentsInput, [
+            "charcoal-grey jacket (size L, regular fit)",
+          ]),
+          accessories: enforceGarmentListSpecificity(accessoriesInput, ["silver wristwatch"]),
         },
         tracked_variables: {
-          ingame_datetime: String(body.ingame_datetime || "21-12-2010, 12:00"),
-          day_of_week: "Tuesday",
+          ingame_datetime: String(body.ingame_datetime || "01-01-2025, 09:00"),
+          day_of_week: String(body.day_of_week || "Wednesday"),
           time_mode: "live",
-          macro_location: String(body.macro_location || "Custom Macro Location"),
+          macro_location: String(body.macro_location || "Macro Location"),
           micro_location: String(body.micro_location || "Starting Scene"),
-          weather: "Clear sky, crisp breeze",
+          weather: String(body.weather || "Clear sky, crisp breeze"),
           vitals: {
             hunger: "Full",
             energy: "Rested",
@@ -1070,16 +1165,17 @@ const server = http.createServer(async (req, res) => {
             arousal: "Unaroused",
             health: "Healthy",
           },
-          custom: {},
+          custom: customVars,
         },
-        variable_definitions: worldBarreiro.variable_definitions,
-        seed_npcs: [],
-        lorebooks: [],
+        variable_definitions: customVarDefs,
+        seed_npcs: Array.isArray(body.seed_npcs) ? (body.seed_npcs as NPCCard[]) : [],
+        lorebooks: attachedBooks,
         first_message: String(
-          body.first_message || "The simulation begins. The world around you is alive and waiting for your first move."
+          body.first_message ||
+            "The simulation begins. The world around you is alive and waiting for your first move."
         ),
       };
-      sessions.set(id, initSession(newCard));
+      sessions.set(id, initSession(newCard, Boolean(body.startImmediately ?? false)));
       activeWorldId = id;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(buildClientState(sessions.get(activeWorldId)!)));
@@ -1088,6 +1184,58 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/api/world/update") {
       const body = await readBody(req);
+      if (typeof body.name === "string" && body.name.trim()) session.world.name = body.name.trim();
+      if (typeof body.description === "string") session.world.description = body.description;
+      if (typeof body.world_rules === "string") session.world.world_rules = body.world_rules;
+      if (typeof body.first_message === "string") session.world.first_message = body.first_message;
+      if (typeof body.weather === "string") session.world.tracked_variables.weather = body.weather;
+      if (typeof body.ingame_datetime === "string") {
+        session.world.tracked_variables.ingame_datetime = body.ingame_datetime;
+      }
+
+      if (body.protagonist && typeof body.protagonist === "object") {
+        const p = body.protagonist as Record<string, unknown>;
+        const age = Number(p.age ?? session.world.protagonist.age);
+        session.world.protagonist = {
+          ...session.world.protagonist,
+          name: String(p.name ?? session.world.protagonist.name),
+          pov_anchor: String(p.pov_anchor ?? session.world.protagonist.pov_anchor),
+          age,
+          gender: String(p.gender ?? session.world.protagonist.gender),
+          ethnicity: String(p.ethnicity ?? session.world.protagonist.ethnicity),
+          faceclaim: enforceFaceclaimLock(
+            String(p.faceclaim ?? session.world.protagonist.faceclaim),
+            session.world.protagonist.faceclaim,
+            age < 18
+          ),
+          height_build: String(p.height_build ?? session.world.protagonist.height_build),
+          hair: String(p.hair ?? session.world.protagonist.hair),
+          eyes: String(p.eyes ?? session.world.protagonist.eyes),
+          distinguishing_marks: String(
+            p.distinguishing_marks ?? session.world.protagonist.distinguishing_marks
+          ),
+          garments: Array.isArray(p.garments)
+            ? enforceGarmentListSpecificity(p.garments.map(String), session.world.protagonist.garments)
+            : session.world.protagonist.garments,
+          accessories: Array.isArray(p.accessories)
+            ? enforceGarmentListSpecificity(
+                p.accessories.map(String),
+                session.world.protagonist.accessories
+              )
+            : session.world.protagonist.accessories,
+        };
+      }
+
+      if (Array.isArray(body.variable_definitions)) {
+        session.world.variable_definitions = body.variable_definitions as WorldCard["variable_definitions"];
+      }
+
+      if (Array.isArray(body.attached_lorebook_ids)) {
+        session.world.lorebooks = body.attached_lorebook_ids
+          .map((bid) => lorebookLibrary.get(String(bid)))
+          .filter((b): b is SillyTavernLorebook & { id: string } => Boolean(b));
+      }
+
       if (body.vitals && typeof body.vitals === "object") {
         session.world.tracked_variables.vitals = sanitizeVitalsLadders(
           body.vitals as Partial<typeof session.world.tracked_variables.vitals>,
@@ -1105,7 +1253,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (body.custom && typeof body.custom === "object") {
         session.world.tracked_variables.custom = {
-          ...session.world.tracked_variables.custom,
+          ...(body.replaceCustom ? {} : session.world.tracked_variables.custom),
           ...(body.custom as Record<string, unknown>),
         };
       }
@@ -1244,11 +1392,72 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/lorebook/create") {
+      const body = await readBody(req);
+      const id = `lb_${Date.now()}`;
+      const newBook = {
+        ...importSillyTavernLorebook(
+          {
+            name: String(body.name || "New Lorebook"),
+            description: String(body.description || ""),
+            scanDepth: Number(body.scanDepth ?? 4),
+            tokenBudget: Number(body.tokenBudget ?? 1024),
+            recursiveScanning: Boolean(body.recursiveScanning ?? true),
+            entries: {},
+          },
+          String(body.name || "New Lorebook")
+        ),
+        id,
+      };
+      lorebookLibrary.set(id, newBook);
+      activeLorebookId = id;
+      if (sessions.has(activeWorldId)) {
+        session.world.lorebooks = [...(session.world.lorebooks ?? []), newBook];
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ created: newBook, state: buildClientState(session) }));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/lorebook/select") {
+      const body = await readBody(req);
+      const targetId = String(body.lorebookId ?? "");
+      if (lorebookLibrary.has(targetId)) {
+        activeLorebookId = targetId;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/lorebook/delete") {
+      const body = await readBody(req);
+      const targetId = String(body.lorebookId ?? activeLorebookId);
+      lorebookLibrary.delete(targetId);
+      if (activeLorebookId === targetId) {
+        activeLorebookId = Array.from(lorebookLibrary.keys())[0] ?? "";
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/lorebook/import") {
       const body = await readBody(req);
       const rawBook = (body.lorebook ?? body) as Record<string, unknown>;
-      const imported = importSillyTavernLorebook(rawBook, String(body.name || "Imported SillyTavern Book"));
-      session.world.lorebooks = [...(session.world.lorebooks ?? []), imported];
+      const id = `lb_${Date.now()}`;
+      const imported = {
+        ...importSillyTavernLorebook(
+          rawBook,
+          String(rawBook.name || body.name || "Imported SillyTavern Book")
+        ),
+        id,
+      };
+      lorebookLibrary.set(id, imported);
+      activeLorebookId = id;
+      if (sessions.has(activeWorldId)) {
+        session.world.lorebooks = [...(session.world.lorebooks ?? []), imported];
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ imported, state: buildClientState(session) }));
       return;
@@ -1256,13 +1465,20 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/api/lorebook/entry") {
       const body = await readBody(req);
-      const bookIndex = Number(body.bookIndex ?? 0);
-      if (!session.world.lorebooks?.length) {
-        session.world.lorebooks = [
-          importSillyTavernLorebook({ name: `${session.world.name} Lorebook`, entries: {} }),
-        ];
+      const targetBookId = String(body.lorebookId || activeLorebookId);
+      let book = lorebookLibrary.get(targetBookId);
+      if (!book) {
+        const id = `lb_${Date.now()}`;
+        book = {
+          ...importSillyTavernLorebook({ name: String(body.bookName || "Custom Lorebook"), entries: {} }),
+          id,
+        };
+        lorebookLibrary.set(id, book);
+        activeLorebookId = id;
+        if (sessions.has(activeWorldId)) {
+          session.world.lorebooks = [...(session.world.lorebooks ?? []), book];
+        }
       }
-      const book = session.world.lorebooks[bookIndex] ?? session.world.lorebooks[0];
       const uid =
         typeof body.uid === "number"
           ? body.uid
@@ -1317,9 +1533,24 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/lorebook/entry/delete") {
+      const body = await readBody(req);
+      const book = lorebookLibrary.get(String(body.lorebookId || activeLorebookId));
+      if (book && body.uid !== undefined) {
+        delete book.entries[String(body.uid)];
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(buildClientState(session)));
+      return;
+    }
+
     if (req.method === "GET" && url.pathname.startsWith("/api/lorebook/export/")) {
-      const idx = Number(url.pathname.split("/").pop() ?? 0);
-      const book = session.world.lorebooks?.[idx] ?? session.world.lorebooks?.[0];
+      const target = url.pathname.split("/").pop() ?? "";
+      const book =
+        lorebookLibrary.get(target) ??
+        lorebookLibrary.get(activeLorebookId) ??
+        Array.from(lorebookLibrary.values())[Number(target) || 0] ??
+        session.world.lorebooks?.[Number(target) || 0];
       if (!book) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "No lorebook found" }));

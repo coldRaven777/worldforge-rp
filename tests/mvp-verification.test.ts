@@ -167,11 +167,11 @@ async function runTests() {
   );
   console.log("✅ [PASS] 4. End-of-Day 1st-Person NPC Diaries & Private Agenda Evolution");
 
-  // 5. Test Individual NPC Voice Override Resolution
+  // 5. Test Individual NPC Voice Override Resolution (Always English-locked for English RP)
   const katVoice = resolveNpcVoiceConfig(kateryna);
-  assert.equal(katVoice.voice_id, "uk-UA-PolinaNeural");
+  assert.equal(katVoice.voice_id, "inworld_ashley");
   assert.ok(katVoice.pitch > 1.0, "Minor NPC gets appropriate higher pitch default");
-  console.log("✅ [PASS] 5. Individual NPC Voice Override Resolution");
+  console.log("✅ [PASS] 5. Individual NPC Voice Override Resolution (English-Locked)");
 
   // 6. Test Turn-Indexed Immutable Snapshot Store (Rollback / Swipe Verification)
   const snapStore = new TurnSnapshotStore();
