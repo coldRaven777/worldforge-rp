@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const BASE = "http://127.0.0.1:4321";
+const BASE = process.env.WORLD_FORGE_BASE_URL ?? "http://127.0.0.1:4321";
 
 async function req(path: string, method = "GET", body?: unknown) {
   const res = await fetch(`${BASE}${path}`, {

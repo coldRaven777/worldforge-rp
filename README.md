@@ -1,15 +1,85 @@
 # WorldForge RP
 
-A world-centric, multi-agent LLM roleplaying frontend built around **World Cards**, **dynamic on-the-fly NPCs with presence-gated 1st-person memories**, **autonomous variable & qualitative vitals tracking**, and **atomic 3D visual state tracking**.
+**A local-first roleplay studio for exploring entire worlds—not just one character at a time.** Build a World Card, bring in your lore, and play through a persistent setting with evolving characters, memories, timelines, and visual state.
 
-See **[`PROJECT.md`](./PROJECT.md)** for the complete architectural blueprint, prompt stack order analysis, multi-agent input/output pipeline, and data schemas.
+WorldForge runs in your browser on your own computer. It can use an AI provider for live narration, or run its deterministic offline simulation without an AI key.
 
-## Key Highlights
-- **World Cards Instead of Character Cards**: Play in any universe (Harry Potter AU, Spider-Man, Naruto, original sci-fi/historical worlds) with custom tracked variables, qualitative needs ladders (`🍽️⚡🧼🚻🔥❤️`), and lore knowledge gates.
-- **Presence-Gated Event & Memory Engine**:
-  - Every turn extracts atomic `WorldEvent` entries tagged with `present_npcs` and `ingame_date`.
-  - Every **2 events** an NPC witnesses automatically consolidate into a subjective **1st-person private memory** (`"I..."`) with emotional tags and datetime.
-  - Strict Anti-Omniscience: NPCs only know memories they were physically present for.
-- **Editable 9-Slot Prompt Stack**: Ordered from static KV-cached system/world layers at the top to live injected state, 3D Visual Lock, and Post-History instructions at the bottom.
-- **Native LLM Support**: OpenRouter & NanoGPT (with per-agent model routing and prompt caching).
-- **Native `txt2img` Support**: fal.ai, Local ComfyUI, and Graydient AI workflows.
+## What you can do
+
+- **Create and replay worlds.** Define the setting, protagonist, opening scene, tracked variables, and starter cast. Keep reusable World Cards separate from individual chat sessions; branch or roll a session back to a saved turn.
+- **Bring characters to life.** Add NPCs as the story introduces them. Track where they are, what they are doing, their private agendas, voice settings, appearance, and personal history.
+- **Keep memories personal.** Events are associated with witnesses. NPC memories are consolidated from events they experienced rather than giving every character the full story.
+- **Track the simulation.** Advance in-world time, record locations and custom variables, and update qualitative needs such as hunger, energy, hygiene, and health.
+- **Use your lore.** Create lorebooks or import and export SillyTavern World Info JSON. Triggered entries can be included in the prompt for a turn.
+- **Shape the output.** Edit the prompt templates, inspect the compiled context, and maintain persistent character visual details.
+- **Connect optional providers.** Use OpenRouter or NanoGPT for text; fal.ai, Graydient AI, or a local ComfyUI server for images; and the available voice integrations for speech.
+
+## Quick start
+
+### Requirements
+
+- Node.js **22.6 or newer** (Node’s built-in TypeScript stripping is used; no package installation is required).
+- A modern desktop browser.
+
+### Run it
+
+```bash
+git clone https://github.com/coldRaven777/worldforge-rp.git
+cd worldforge-rp
+npm start
+```
+
+Open **<http://127.0.0.1:4321>**. To restart the server automatically when files change during development, run `npm run dev` instead.
+
+### First session
+
+1. Open **Worlds** and create a World Card, or import one of the examples in [`examples/worlds`](./examples/worlds/).
+2. Add a protagonist, opening scene, world rules, and any tracked variables or seed NPCs you want.
+3. Start a roleplay session and submit an action in the chat composer. Use the time controls when you want to advance the simulation without a normal story turn.
+4. Open **Lorebooks** to create a book or import SillyTavern World Info. Attach it to a World Card to make its entries available during play.
+
+For live AI, open **API & Voice Connections**, select OpenRouter or NanoGPT, enter a provider token and model, then save. Image and speech generation are optional and require their own provider configuration. Without a text-provider key, WorldForge uses its offline simulation mode.
+
+## Your data and API keys
+
+Worlds, sessions, lorebooks, provider settings, and local history are saved in `data/user-store.json`. Generated images and audio are stored under `public/generated/`. These are local files; back up the data file if you want to preserve your library. Keep it private: provider credentials are stored locally as part of the user settings and should never be committed or shared.
+
+The repository ignores the user store, logs, environment files, and generated media by default. To use environment-based setup, set `OPENROUTER_API_KEY`, `NANOGPT_API_KEY`, or `GRAYDIENT_API_KEY` before starting the server. Provider tokens can also be entered through the app’s settings screen.
+
+## Project map
+
+```text
+public/             Browser UI and static assets
+src/types/          Shared domain models
+src/engine/         Roleplay, prompt, time, memory, lorebook, and validation logic
+src/providers/      LLM, image, and voice provider integrations
+prompts/            Editable system, post-history, and agent prompts
+schemas/            JSON schemas for world and event data
+data/               Local user library (created at runtime; not committed)
+tests/              Engine tests and isolated HTTP API end-to-end tests
+server.ts           Local HTTP server and application entry point
+PROJECT.md          Detailed design notes, prompt architecture, and schemas
+```
+
+The engine and provider modules are kept separate from the browser UI and HTTP entry point so domain behavior can be tested without a live provider. [`PROJECT.md`](./PROJECT.md) contains the deeper architecture and data-model reference.
+
+## Development and tests
+
+```bash
+npm run dev       # Start the local server with file watching
+npm run test:unit # Engine and domain behavior tests
+npm run test:api  # Start an isolated offline server and exercise the HTTP API
+npm test          # Run all tests
+```
+
+The API test runner allocates a temporary local port and uses a clean, offline test boot. It does not use or modify your normal `data/user-store.json`.
+
+## Example content
+
+- [`examples/worlds/hogwarts-au-1991.world.json`](./examples/worlds/hogwarts-au-1991.world.json)
+- [`examples/worlds/worldline-zero-barreiro.world.json`](./examples/worlds/worldline-zero-barreiro.world.json)
+- [`examples/lorebooks/hogwarts-1991.lorebook.json`](./examples/lorebooks/hogwarts-1991.lorebook.json)
+
+## Current project status
+
+WorldForge is an actively developed local application. Provider-specific features require valid credentials or a running local service; behavior and output vary by provider. The offline mode is useful for exploring the interface and verifying core flows, but does not replace live model narration.

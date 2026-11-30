@@ -51,6 +51,9 @@ import {
   type ImageProviderConfig,
 } from "./src/providers/image.ts";
 import { computeMemoryEmbedding, rankNpcMemoriesHybrid } from "./src/engine/vector-memory.ts";
+import { advanceIngameDatetime, calculateRealisticActionCost, stepLadder } from "./src/engine/time.ts";
+import { extractNewNpcName, inferNpcGender } from "./src/engine/npc-input.ts";
+import { buildNpcCardFromRawLlmObject } from "./src/engine/npc-factory.ts";
 
 let cachedGraydientWorkflows: GraydientWorkflowInfo[] = [...CURATED_GRAYDIENT_WORKFLOWS];
 
@@ -715,131 +718,6 @@ function saveUserStoreToDisk(): void {
 
 loadUserStoreFromDisk();
 
-// ============================================================================
-// Helper: Realistic Date/Time & Action Cost Calculator
-// ============================================================================
-const DAYS_OF_WEEK = [
-  "Sunday",
-  "Monday",
-  "Tuesday",
-  "Wednesday",
-  "Thursday",
-  "Friday",
-  "Saturday",
-];
-
-function advanceIngameDatetime(
-  currentStr: string,
-  currentDayOfWeek: string,
-  minutesToAdd: number
-): { datetime: string; dayOfWeek: string; dayRolledOver: boolean; periodOfDay: string } {
-  // Format: "21-12-2010, 14:20"
-  const [datePart, timePart] = currentStr.split(",").map((s) => s.trim());
-  const [dd, mm, yyyy] = (datePart || "21-12-2010").split("-").map(Number);
-  const [hh, min] = (timePart || "14:20").split(":").map(Number);
-
-  const dt = new Date(
-    Date.UTC(
-      Number.isFinite(yyyy) ? yyyy : 2010,
-      (Number.isFinite(mm) ? mm : 12) - 1,
-      Number.isFinite(dd) ? dd : 21,
-      Number.isFinite(hh) ? hh : 14,
-      Number.isFinite(min) ? min : 20
-    )
-  );
-  const prevDay = dt.getUTCDate();
-  dt.setUTCMinutes(dt.getUTCMinutes() + minutesToAdd);
-
-  const dayRolledOver = dt.getUTCDate() !== prevDay;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const newDateStr = `${pad(dt.getUTCDate())}-${pad(dt.getUTCMonth() + 1)}-${dt.getUTCFullYear()}, ${pad(dt.getUTCHours())}:${pad(dt.getUTCMinutes())}`;
-
-  const hour = dt.getUTCHours();
-  const periodOfDay =
-    hour < 6
-      ? "night"
-      : hour < 12
-        ? "morning"
-        : hour < 18
-          ? "afternoon"
-          : hour < 22
-            ? "evening"
-            : "night";
-
-  const dayOfWeek = DAYS_OF_WEEK[dt.getUTCDay()] ?? currentDayOfWeek;
-  return { datetime: newDateStr, dayOfWeek, dayRolledOver, periodOfDay };
-}
-
-function calculateRealisticActionCost(userInput: string): {
-  beats: string[];
-  elapsedMinutes: number;
-  ateFood: boolean;
-  usedToilet: boolean;
-  bathed: boolean;
-  slept: boolean;
-  exercisedOrWalked: boolean;
-} {
-  const rawBeats = userInput
-    .split(/(?:,\s*then\s+|\s+then\s+|\s+and\s+then\s+|;\s*|\.\s+)/i)
-    .map((b) => b.trim())
-    .filter(Boolean);
-  const beats = rawBeats.length > 0 ? rawBeats : [userInput.trim()];
-
-  let elapsedMinutes = 0;
-  let ateFood = false;
-  let usedToilet = false;
-  let bathed = false;
-  let slept = false;
-  let exercisedOrWalked = false;
-
-  for (const beat of beats) {
-    const low = beat.toLowerCase();
-    if (/\b(sleep|go to bed|slept all night)\b/.test(low)) {
-      elapsedMinutes += 480;
-      slept = true;
-    } else if (/\b(nap|rest for an hour)\b/.test(low)) {
-      elapsedMinutes += 60;
-      slept = true;
-    } else if (/\b(eat|breakfast|lunch|dinner|feast|snack|drink tea|drink coffee|bifana)\b/.test(low)) {
-      elapsedMinutes += 15;
-      ateFood = true;
-    } else if (/\b(piss|pee|urinate|toilet|bathroom|restroom|relieve)\b/.test(low)) {
-      elapsedMinutes += 4;
-      usedToilet = true;
-    } else if (/\b(shower|bath|bathe|wash up)\b/.test(low)) {
-      elapsedMinutes += 15;
-      bathed = true;
-    } else if (/\b(class|study|code|compile|build|assemble|work|library)\b/.test(low)) {
-      elapsedMinutes += 30;
-    } else if (/\b(walk|go to|head to|drive|ferry|corridor|great hall|docks|apartment)\b/.test(low)) {
-      elapsedMinutes += 4;
-      exercisedOrWalked = true;
-    } else {
-      // Normal conversation line, looking, hiding, or quick physical beat takes only 1-2 minutes!
-      elapsedMinutes += 2;
-    }
-  }
-
-  return {
-    beats,
-    elapsedMinutes: Math.max(1, Math.min(480, elapsedMinutes)),
-    ateFood,
-    usedToilet,
-    bathed,
-    slept,
-    exercisedOrWalked,
-  };
-}
-
-function stepLadder<T extends readonly string[]>(
-  current: T[number],
-  ladder: T,
-  delta: number
-): T[number] {
-  const idx = Math.max(0, ladder.indexOf(current));
-  const nextIdx = Math.min(ladder.length - 1, Math.max(0, idx + delta));
-  return ladder[nextIdx];
-}
 
 function generateSvgSceneDataUrl(params: {
   worldName: string;
@@ -887,71 +765,6 @@ function stripGarmentMetadataNoise(item: string): string {
     .replace(/\([^)]*(?:size|fit|unbranded|solid|marks\s*&\s*spencer|laura\s*ashley)[^)]*\)/gi, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-function buildNpcCardFromRawLlmObject(
-  rawNpc: Record<string, unknown>,
-  defaultLocation: string,
-  defaultIsPresent: boolean
-): NPCCard {
-  const nameStr = String(rawNpc.name || "Character").trim();
-  const npcAge = Number(rawNpc.age || 30);
-  const npcMinor = npcAge < 18;
-  const gender = String(rawNpc.gender || "male").toLowerCase().includes("fem") ? "female" : "male";
-  const isPres = typeof rawNpc.is_present === "boolean" ? rawNpc.is_present : defaultIsPresent;
-  const loc = String(rawNpc.current_location || rawNpc.location || defaultLocation).trim();
-  const rawFc = String(rawNpc.faceclaim || "").trim() || (gender === "female" ? "Eva Green" : "Richard Armitage");
-
-  const card: NPCCard = {
-    id: `npc_${nameStr.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
-    name: nameStr,
-    age: npcAge,
-    gender,
-    ethnicity: String(rawNpc.ethnicity || "fair skin"),
-    faceclaim: enforceFaceclaimLock(rawFc, rawFc, npcMinor),
-    is_minor: npcMinor,
-    physical: {
-      height_build: String(
-        rawNpc.height_build ||
-          (gender === "female" ? "medium height, slender poised build" : "tall, broad-shouldered build")
-      ),
-      hair: String(rawNpc.hair || "dark-brown styled hair"),
-      eyes: String(rawNpc.eyes || "expressive brown eyes"),
-      facial_features: String(
-        rawNpc.facial_features || "defined cheekbones, expressive brow, clear jawline"
-      ),
-      distinguishing_marks: String(rawNpc.distinguishing_marks || "none"),
-    },
-    visual_state: {
-      garments: enforceGarmentListSpecificity(
-        Array.isArray(rawNpc.garments) ? rawNpc.garments.map(String) : [],
-        ["dark tailored coat and fitted shirt"]
-      ),
-      accessories: Array.isArray(rawNpc.accessories) ? rawNpc.accessories.map(String) : [],
-      current_position: String(rawNpc.current_position || `at ${loc}`),
-    },
-    psychology: {
-      bio: String(rawNpc.bio || `Character in ${loc}.`),
-      personality: String(rawNpc.personality || "In-character, reactive, driven by personal motives"),
-      voice_and_tics: String(rawNpc.voice_and_tics || "Natural expressive cadence"),
-      likes: [],
-      dislikes: [],
-      fears: [],
-      private_agenda: String(rawNpc.private_agenda || `Pursue objectives at ${loc}.`),
-      agenda_progress_steps: [],
-    },
-    location_state: {
-      current_location: loc,
-      is_present: isPres,
-      current_activity: String(rawNpc.current_position || rawNpc.private_agenda || `At ${loc}`),
-    },
-    unconsolidated_event_ids: [],
-    memories: [],
-    diary_entries: [],
-    core_memory_summary: [],
-  };
-  card.voice_config = resolveNpcVoiceConfig(card);
-  return card;
 }
 
 /**
@@ -1167,7 +980,8 @@ Return ONLY valid JSON matching this schema:
           const card = buildNpcCardFromRawLlmObject(
             rawNpc,
             world.tracked_variables.micro_location || "Starting Scene",
-            true
+            true,
+            npcs.map((npc) => npc.id)
           );
           npcs.unshift(card);
           wfLog("NPC-SPAWN", "info", `Generated Present NPC "${card.name}" (${card.faceclaim}) at "${card.location_state.current_location}"`);
@@ -1188,7 +1002,8 @@ Return ONLY valid JSON matching this schema:
           actorCard = buildNpcCardFromRawLlmObject(
             { ...sector.npc, current_location: locName, is_present: false },
             locName,
-            false
+            false,
+            npcs.map((npc) => npc.id)
           );
           npcs.push(actorCard);
           wfLog("OFFSCREEN-SPAWN", "info", `Generated Off-Screen Location "${locName}" & NPC "${actorCard.name}" (${actorCard.faceclaim})`);
@@ -1469,7 +1284,8 @@ Return ONLY valid JSON:
         const spawned = buildNpcCardFromRawLlmObject(
           rawNpc,
           world.tracked_variables.micro_location || "Starting Scene",
-          true
+          true,
+          npcs.map((npc) => npc.id)
         );
         npcs.push(spawned);
         newlyAdded.push(spawned);
@@ -1591,6 +1407,20 @@ async function runSimulationTurn(params: {
     }
   }
   let newlySpawnedNpc: NPCCard | null = null;
+  const canGenerateNpcFromInputOffline = !providerSettings.useLiveLLM || !providerSettings.chatAgent.apiKey;
+  const mentionedNpcName = canGenerateNpcFromInputOffline
+    ? extractNewNpcName(userInput, [world.protagonist.name, ...npcs.map((npc) => npc.name)])
+    : null;
+  if (mentionedNpcName) {
+    newlySpawnedNpc = buildNpcCardFromRawLlmObject(
+      { name: mentionedNpcName, gender: inferNpcGender(mentionedNpcName) },
+      world.tracked_variables.micro_location || "Starting Scene",
+      true,
+      npcs.map((npc) => npc.id)
+    );
+    npcs.push(newlySpawnedNpc);
+    wfLog("NPC-SPAWN", "info", `Created offline NPC "${newlySpawnedNpc.name}" from the player's interaction target.`);
+  }
 
   // 2. Compile 9-Slot Prompt Stack (including SillyTavern Lorebook evaluation)
   const queryTags = userInput
@@ -1898,7 +1728,8 @@ Given the World Description, Player Action, Narrator Prose, Present NPCs, and Of
               isPres
                 ? world.tracked_variables.micro_location
                 : String(rawNpc.current_location || `${world.tracked_variables.macro_location} — Sector`),
-              isPres
+              isPres,
+              npcs.map((npc) => npc.id)
             );
             npcs.push(spawned);
             if (isPres) presentNpcs.push(spawned);
@@ -1990,7 +1821,8 @@ Given the World Description, Player Action, Narrator Prose, Present NPCs, and Of
           existing = buildNpcCardFromRawLlmObject(
             { ...item.new_actor, current_location: rawLoc, is_present: false },
             rawLoc,
-            false
+            false,
+            npcs.map((npc) => npc.id)
           );
           npcs.push(existing);
           wfLog("OFFSCREEN-SPAWN", "info", `Dynamically generated new Off-Screen Location "${rawLoc}" & NPC "${existing.name}" (${existing.faceclaim})`);
@@ -2009,7 +1841,8 @@ Given the World Description, Player Action, Narrator Prose, Present NPCs, and Of
             private_agenda: item.ripple_effect || `Advance operations at ${rawLoc}.`,
           },
           rawLoc,
-          false
+          false,
+          npcs.map((npc) => npc.id)
         );
         npcs.push(spawnedActor);
         actorsAtLoc = [spawnedActor];

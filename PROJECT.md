@@ -489,43 +489,33 @@ Built to be **beautiful, simple, dark-mode-first, and modern** (Linear / Raycast
 
 ---
 
-## 7. Tech Stack & Repository Structure
+## 7. Implemented Tech Stack & Repository Structure
 
-- **Frontend:** Next.js 15 / React 19 + TypeScript + Tailwind CSS + Lucide Icons + Zustand (state)
-- **Backend / Local Server:** Next.js Route Handlers / Fastify API + **SQLite (`better-sqlite3` / Drizzle ORM)** for fast, local, single-file persistence of Worlds, Sessions, NPCs, Events, Memories, and Renders (plus 1-click JSON export/import of World Cards and Save States).
-- **Vector / Hybrid Memory Search:** Local SQLite FTS5 (BM25 keyword + tag matching) + optional lightweight embeddings via OpenRouter/NanoGPT for semantic NPC memory recall.
+> **Implementation note:** This document contains the product’s broader architectural design. The running application is currently a lightweight local Node.js server with a static browser UI and JSON-file persistence; planned Next.js, database, and multi-service components described elsewhere are not prerequisites for running it.
+
+- **Runtime:** Node.js 22.6+ using the built-in TypeScript type stripper; no third-party runtime packages are required.
+- **Browser UI:** Static HTML, CSS, and JavaScript in `public/`.
+- **HTTP application:** `server.ts` serves the UI and JSON API on loopback (`127.0.0.1`).
+- **Persistence:** Local user data is stored in `data/user-store.json`; generated media is written under `public/generated/`.
+- **Domain code:** Reusable simulation, prompt, memory, lorebook, snapshot, time, validation, and vector-memory modules live in `src/engine/`.
+- **Provider adapters:** LLM, image, and voice integrations live in `src/providers/`.
+- **Verification:** `tests/` contains engine checks and an HTTP end-to-end runner that starts an isolated offline server.
 
 ```text
 worldforge/
-├── PROJECT.md                        # This master architectural blueprint
-├── README.md                         # Quickstart & overview
-├── package.json                      # Monorepo / app manifest
-├── prompts/                          # Editable default prompt templates
-│   ├── 01-system-prompt.md           # Core simulation & behavior rules (zero output clutter)
-│   ├── 09-post-history-prompt.md     # Visual Lock, Thought/Offscreen rules & Pre-Output Checklist
-│   ├── agents/
-│   │   ├── input-router-agent.md     # Input Pass 1: Intent, Location, Clothing & Tag extractor
-│   │   ├── npc-keeper-agent.md       # Input Pass 2: Dynamic NPC CRUD & presence manager
-│   │   ├── visual-agent.md           # Output Pass 2: 3D Scene + Character Visual Lock + txt2img
-│   │   ├── variable-event-agent.md   # Output Pass 3: Clock, Ladders, Variables & Event extractor
-│   │   └── memory-synthesizer.md     # 2-Event -> 1st-Person Subjective NPC Memory generator
-├── schemas/                          # Strict JSON Schemas & TypeScript types
-│   ├── world-card.schema.json
-│   ├── npc.schema.json
-│   ├── event-memory.schema.json
-│   └── visual-state.schema.json
-├── examples/                         # Ready-to-play starter World Cards
-│   └── worlds/
-│       ├── hogwarts-au-1991.world.json
-│       └── worldline-zero-barreiro.world.json
-└── src/                              # Core engine & provider modules
-    ├── types/
-    │   └── index.ts                  # Complete TypeScript data models
-    ├── engine/
-    │   ├── prompt-builder.ts         # Deterministic 9-slot context compiler
-    │   ├── pipeline.ts               # 3-Pass Input + 3-Pass Output orchestrator
-    │   └── memory-engine.ts          # 2-Event presence-gated NPC memory consolidator
-    └── providers/
-        ├── llm.ts                    # Native OpenRouter & NanoGPT client
-        └── image.ts                  # Native fal.ai, Local ComfyUI & Graydient AI client
+├── README.md                         # User-facing overview and quick start
+├── PROJECT.md                        # Product design and data-model reference
+├── package.json                      # Node runtime and test commands
+├── server.ts                         # Local HTTP server / application entry point
+├── public/                           # Static browser UI and generated media
+├── prompts/                          # Editable prompt templates and agent prompts
+├── schemas/                          # World Card and event/memory JSON schemas
+├── examples/                         # Importable World Cards and lorebooks
+├── tests/                            # Domain and HTTP end-to-end tests
+└── src/
+    ├── types/                        # Shared domain models
+    ├── engine/                       # Simulation and domain logic
+    └── providers/                    # External service adapters
 ```
+
+The engine and provider modules are independent of the browser assets, so core behavior can be tested without a live model. The HTTP application still contains the route wiring and application state in `server.ts`; extracting those responsibilities into smaller server modules remains a useful follow-up as the API grows.
