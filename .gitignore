@@ -9,3 +9,5 @@ dist/
 piper/
 public/generated/
 data/user-store.json
+logs/
+*.log

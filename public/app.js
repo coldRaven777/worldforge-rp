@@ -513,6 +513,102 @@ let activeOffscreenLocation = null;
 let seenOffscreenEventIds = new Set();
 let pendingConfirmDeleteCallback = null;
 let lorebookEntryFilterQuery = "";
+let lastVnTurnError = "";
+let lastVnDraftText = "";
+let cachedSystemLogs = [];
+let systemLogsFilterQuery = "";
+
+function logClientEvent(category, level, message, details = undefined) {
+  fetch("/api/logs/client", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ category, level, message, details }),
+  }).catch(() => {});
+}
+
+window.addEventListener("error", (ev) => {
+  logClientEvent("UI-ERROR", "error", `Uncaught JS Error: ${ev.message} (${ev.filename}:${ev.lineno})`);
+});
+
+window.addEventListener("unhandledrejection", (ev) => {
+  logClientEvent("UI-ERROR", "error", `Unhandled Promise Rejection: ${ev.reason?.message || ev.reason}`);
+});
+
+async function openSystemLogsModal() {
+  const modal = document.getElementById("systemLogsModal");
+  if (!modal) return;
+  modal.classList.add("open");
+  await refreshSystemLogsModalContent();
+}
+
+function closeSystemLogsModal() {
+  const modal = document.getElementById("systemLogsModal");
+  if (modal) modal.classList.remove("open");
+}
+
+async function refreshSystemLogsModalContent() {
+  try {
+    const resp = await api("/api/logs");
+    cachedSystemLogs = resp.logs || [];
+    renderSystemLogsModalContent();
+  } catch {
+    // ignore
+  }
+}
+
+function renderSystemLogsModalContent() {
+  const body = document.getElementById("systemLogsModalBody");
+  const badge = document.getElementById("systemLogsCountBadge");
+  if (!body) return;
+  const q = (systemLogsFilterQuery || "").trim().toLowerCase();
+  const filtered = q
+    ? cachedSystemLogs.filter(
+        (l) =>
+          (l.category || "").toLowerCase().includes(q) ||
+          (l.message || "").toLowerCase().includes(q) ||
+          JSON.stringify(l.details || {}).toLowerCase().includes(q)
+      )
+    : cachedSystemLogs;
+
+  if (badge) badge.textContent = `${filtered.length} / ${cachedSystemLogs.length} entries`;
+
+  if (filtered.length === 0) {
+    body.innerHTML = `<div class="small-muted" style="padding:24px;text-align:center;">No log entries match your filter.</div>`;
+    return;
+  }
+
+  body.innerHTML = filtered
+    .map((l) => {
+      const color =
+        l.level === "error"
+          ? "#f87171"
+          : l.level === "warn"
+            ? "#fbbf24"
+            : l.category.startsWith("LLM")
+              ? "#38bdf8"
+              : l.category.startsWith("IMAGE") || l.category.startsWith("VISUAL")
+                ? "#c084fc"
+                : "#34d399";
+      return `
+        <div style="background:#080b10;border:1px solid rgba(255,255,255,0.08);border-left:4px solid ${color};border-radius:8px;padding:9px 12px;font-size:12px;line-height:1.5;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="color:var(--text-muted);font-size:11px;">${(l.timestamp || "").slice(11, 23)}</span>
+              <span class="badge" style="color:${color};border-color:${color}55;font-size:10.5px;">${l.category}</span>
+              <strong style="color:var(--text-primary);">${(l.message || "").replace(/</g, "&lt;")}</strong>
+            </div>
+            <span class="badge" style="font-size:10px;">#${l.id}</span>
+          </div>
+          ${
+            l.details
+              ? `<pre style="margin:6px 0 0;padding:8px;background:#05070a;border-radius:6px;font-size:11px;color:#94a3b8;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow-y:auto;">${JSON.stringify(l.details, null, 2).replace(/</g, "&lt;")}</pre>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+}
 
 function openConfirmDeleteModal({ title = "Confirm Deletion", message = "Are you sure you want to delete this item?", onConfirm }) {
   const modal = document.getElementById("confirmDeleteModal");
@@ -619,38 +715,51 @@ function renderOffscreenWorldModalContent() {
     locSummaries[0] || { location: "Off-Screen World", npcs: [], events: [], unreadCount: 0 };
 
   container.innerHTML = `
-    <!-- LEFT SIDEBAR: OFF-SCREEN LOCATIONS DIRECTORY WITH RED UNREAD NOTIFICATION BADGES -->
-    <div class="npc-social-sidebar" style="width:330px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 6px 8px;">
-        <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);">📍 Active Off-Screen Locations (${locSummaries.length})</span>
-        <button id="btnAddOffscreenLocationModal" class="btn-emerald" style="padding:3px 8px;font-size:11px;">+ New Location</button>
+    <!-- LEFT SIDEBAR: OFF-SCREEN LOCATIONS DIRECTORY WITH UNMISTAKABLE SELECTED HIGHLIGHT & RED UNREAD BADGES -->
+    <div class="npc-social-sidebar" style="width:360px;gap:10px;padding:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px 6px;border-bottom:1px solid var(--border-subtle);">
+        <div>
+          <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#e9d5ff;">📍 World Locations (${locSummaries.length})</div>
+          <div class="small-muted" style="font-size:11px;">Click a location below to inspect its beats</div>
+        </div>
+        <button id="btnAddOffscreenLocationModal" class="btn-emerald" style="padding:5px 10px;font-size:11.5px;">+ New Location</button>
       </div>
       ${locSummaries
         .map((loc) => {
           const isAct = loc.location === activeLocObj.location;
-          const npcNames = loc.npcs.map((n) => n.name).join(", ") || "Autonomous World Factions";
           return `
-            <div class="npc-social-roster-card ${isAct ? "active" : ""}" data-select-offloc="${loc.location.replace(/"/g, "&quot;")}" style="align-items:flex-start;">
-              <div style="width:38px;height:38px;border-radius:10px;background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.45);display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;position:relative;">
-                📍
-                ${
-                  loc.unreadCount > 0
-                    ? `<span class="unread-red-dot" style="position:absolute;top:-3px;right:-3px;" title="${loc.unreadCount} unread off-screen beat(s)"></span>`
-                    : ""
-                }
-              </div>
-              <div style="min-width:0;flex:1;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                  <div style="font-size:12.5px;font-weight:700;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${loc.location}</div>
+            <div class="offscreen-loc-card ${isAct ? "selected" : ""}" data-select-offloc="${loc.location.replace(/"/g, "&quot;")}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div style="font-size:13.5px;font-weight:700;line-height:1.35;color:${isAct ? "#6ee7b7" : "var(--text-primary)"};">
+                  ${isAct ? "🎯 " : "📍 "}${loc.location}
+                </div>
+                <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;">
+                  ${
+                    isAct
+                      ? `<span class="offscreen-selected-pill">✓ SELECTED</span>`
+                      : ""
+                  }
                   ${
                     loc.unreadCount > 0
                       ? `<span class="unread-red-badge">🔴 ${loc.unreadCount} NEW</span>`
                       : `<span class="badge" style="font-size:10px;">${loc.events.length} beat${loc.events.length === 1 ? "" : "s"}</span>`
                   }
                 </div>
-                <div class="small-muted" style="font-size:11px;margin-top:3px;color:#c084fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                  👥 ${npcNames}
-                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;">
+                ${
+                  loc.npcs.length > 0
+                    ? loc.npcs
+                        .map(
+                          (n) => `
+                          <span style="display:inline-flex;align-items:center;gap:5px;background:rgba(0,0,0,0.45);border:1px solid rgba(168,85,247,0.35);border-radius:999px;padding:2px 8px 2px 3px;font-size:11px;color:#e9d5ff;">
+                            <img src="${getDefaultNpcAvatarDataUrl(n)}" style="width:18px;height:18px;border-radius:50%;object-fit:cover;" />
+                            ${n.name}
+                          </span>`
+                        )
+                        .join("")
+                    : `<span class="small-muted" style="font-size:11px;">👥 Autonomous World Sector</span>`
+                }
               </div>
             </div>
           `;
@@ -658,47 +767,47 @@ function renderOffscreenWorldModalContent() {
         .join("")}
     </div>
 
-    <!-- MAIN FEED: PRESENT NPCS AT LOCATION + MULTI-SENTENCE DIALOGUE & RIPPLE BEATS -->
-    <div class="npc-social-feed">
-      <!-- LOCATION HEADER & NPCS CURRENTLY STATIONED HERE -->
-      <div class="npc-social-banner" style="background:radial-gradient(circle at top right, rgba(168,85,247,0.18), rgba(17,22,28,0.95));border-color:rgba(168,85,247,0.4);">
-        <div style="flex:1;display:flex;flex-direction:column;gap:10px;">
+    <!-- MAIN FEED: SELECTED LOCATION HERO BANNER + STATIONED NPCS + SCENE BEATS -->
+    <div class="npc-social-feed" style="padding:18px 22px;gap:16px;">
+      <!-- SELECTED LOCATION HERO BANNER -->
+      <div class="npc-social-banner" style="background:linear-gradient(135deg, rgba(16,185,129,0.16) 0%, rgba(168,85,247,0.18) 100%);border:1.5px solid rgba(16,185,129,0.45);">
+        <div style="flex:1;display:flex;flex-direction:column;gap:12px;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
             <div>
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <h2 style="margin:0;font-size:20px;font-weight:800;color:#e9d5ff;">📍 ${activeLocObj.location}</h2>
-                <span class="badge badge-purple">🟣 Off-Screen Autonomous Sector</span>
-                <span class="badge">${activeLocObj.events.length} Recorded Beat(s)</span>
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#34d399;margin-bottom:4px;">
+                🌐 OFF-SCREEN WORLD EXPLORER  ›  CURRENTLY VIEWING SELECTED LOCATION
               </div>
-              <div class="small-muted" style="margin-top:4px;">
-                Strict Anti-Omniscience Lock: Events and agendas at this location unfold behind the scenes and are withheld from the protagonist until discovered in-story.
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <h2 style="margin:0;font-size:22px;font-weight:800;color:#ffffff;">📍 ${activeLocObj.location}</h2>
+                <span class="offscreen-selected-pill">✓ Active Location</span>
+                <span class="badge badge-purple">${activeLocObj.events.length} Beat(s)</span>
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button id="btnSimulateBeatAtLoc" class="btn-emerald" style="padding:7px 14px;font-size:12.5px;">⚡ Simulate New Off-Screen Beat Here</button>
-              <button id="btnPlayAllLocBeats" style="padding:7px 12px;font-size:12.5px;">🔊 Read Latest Beat Aloud</button>
+              <button id="btnSimulateBeatAtLoc" class="btn-emerald" style="padding:8px 15px;font-size:12.5px;">⚡ Simulate New Off-Screen Beat Here</button>
+              <button id="btnPlayAllLocBeats" style="padding:8px 13px;font-size:12.5px;">🔊 Read Latest Beat Aloud</button>
             </div>
           </div>
 
-          <!-- NPCS CURRENTLY IN THIS LOCATION -->
-          <div style="margin-top:4px;">
-            <div class="field-label" style="color:#c084fc;margin-bottom:6px;">👥 NPCs Currently in This Location (${activeLocObj.npcs.length})</div>
+          <!-- NPCS CURRENTLY STATIONED IN THIS LOCATION -->
+          <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:10px;">
+            <div class="field-label" style="color:#e9d5ff;margin-bottom:8px;">👥 NPCs Currently Stationed at "${activeLocObj.location}" (${activeLocObj.npcs.length})</div>
             ${
               activeLocObj.npcs.length === 0
                 ? `<div class="small-muted">No named NPCs currently stationed here. Click <strong>+ New Location</strong> to station an NPC here.</div>`
-                : `<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(290px, 1fr));gap:10px;">
+                : `<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(300px, 1fr));gap:10px;">
                     ${activeLocObj.npcs
                       .map(
                         (n) => `
-                        <div style="background:rgba(9,13,18,0.82);border:1px solid var(--border-std);border-radius:10px;padding:10px 12px;display:flex;gap:10px;align-items:center;">
-                          <img src="${getDefaultNpcAvatarDataUrl(n)}" style="width:46px;height:46px;border-radius:50%;object-fit:cover;border:2px solid #a855f7;flex-shrink:0;" />
+                        <div style="background:rgba(8,12,17,0.88);border:1px solid rgba(16,185,129,0.35);border-radius:10px;padding:11px 13px;display:flex;gap:11px;align-items:center;">
+                          <img src="${getDefaultNpcAvatarDataUrl(n)}" style="width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #10b981;flex-shrink:0;" />
                           <div style="min-width:0;flex:1;">
                             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                              <strong style="font-size:13px;color:var(--text-primary);">${n.name}</strong>
-                              <button class="btn-jump-npc-from-offscreen" data-npcid="${n.id}" style="padding:2px 7px;font-size:10.5px;">👤 Profile</button>
+                              <strong style="font-size:13.5px;color:#ffffff;">${n.name}</strong>
+                              <button class="btn-jump-npc-from-offscreen" data-npcid="${n.id}" style="padding:2px 8px;font-size:11px;">👤 Open Sheet</button>
                             </div>
                             <div class="small-muted" style="font-size:11px;">🎭 ${n.faceclaim} · ${n.age}y</div>
-                            <div style="font-size:11.5px;color:#e9d5ff;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                            <div style="font-size:11.5px;color:#a7f3d0;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
                               🎯 <strong>Agenda:</strong> ${n.psychology?.private_agenda || "Autonomous operations"}
                             </div>
                           </div>
@@ -715,14 +824,14 @@ function renderOffscreenWorldModalContent() {
       <!-- CHRONOLOGICAL OFF-SCREEN SCENE BEATS FOR THIS LOCATION -->
       <div class="panel-card" style="gap:12px;">
         <div class="panel-title">
-          <span>🎬 Off-Screen Narrative Beats, Spoken Dialogue &amp; World Ripples at "${activeLocObj.location}" (${activeLocObj.events.length})</span>
+          <span>🎬 Off-Screen Scene Beats, Dialogue &amp; World Ripples at "${activeLocObj.location}" (${activeLocObj.events.length})</span>
         </div>
         ${
           activeLocObj.events.length === 0
-            ? `<div class="small-muted" style="padding:18px;text-align:center;background:var(--surface-1);border-radius:8px;">
-                No off-screen beats recorded at this location yet. Click <strong>⚡ Simulate New Off-Screen Beat Here</strong> above or advance a turn in the roleplay!
+            ? `<div class="small-muted" style="padding:22px;text-align:center;background:var(--surface-1);border-radius:10px;">
+                No off-screen beats recorded at <strong>${activeLocObj.location}</strong> yet. Click <strong>⚡ Simulate New Off-Screen Beat Here</strong> above or advance a turn in the roleplay!
               </div>`
-            : `<div style="display:flex;flex-direction:column;gap:12px;">
+            : `<div style="display:flex;flex-direction:column;gap:14px;">
                 ${[...activeLocObj.events]
                   .reverse()
                   .map((ev) => {
@@ -731,14 +840,14 @@ function renderOffscreenWorldModalContent() {
                       activeLocObj.npcs[0] ||
                       (appState.npcs || []).find((n) => (ev.present_npcs || []).includes(n.id));
                     return `
-                      <div style="background:var(--surface-1);border:1px solid rgba(168,85,247,0.35);border-left:4px solid #a855f7;border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                      <div class="offscreen-beat-card">
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-bottom:1px solid rgba(255,255,255,0.07);padding-bottom:8px;">
                           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                             <span class="badge badge-purple">Beat #${ev.id} · Turn #${ev.turn_id}</span>
                             <span class="badge">⏳ ${ev.ingame_date}</span>
                             ${
                               ev.previous_event_id
-                                ? `<span class="badge" style="color:#c084fc;">🔗 Causal Chain from Beat #${ev.previous_event_id}</span>`
+                                ? `<span class="badge" style="color:#c084fc;">🔗 Continues from Beat #${ev.previous_event_id}</span>`
                                 : ""
                             }
                             ${
@@ -748,20 +857,20 @@ function renderOffscreenWorldModalContent() {
                             }
                           </div>
                           <div style="display:flex;gap:6px;align-items:center;">
-                            <button class="btn-emerald btn-read-offscreen-beat" data-ev-id="${ev.id}" style="padding:4px 11px;font-size:12px;">
+                            <button class="btn-emerald btn-read-offscreen-beat" data-ev-id="${ev.id}" style="padding:5px 12px;font-size:12px;">
                               🔊 Read Beat Aloud
                             </button>
-                            <button class="btn-del-offscreen-beat" data-ev-id="${ev.id}" style="padding:4px 9px;font-size:11.5px;color:#f87171;">
+                            <button class="btn-del-offscreen-beat" data-ev-id="${ev.id}" style="padding:5px 10px;font-size:11.5px;color:#f87171;">
                               🗑️ Delete
                             </button>
                           </div>
                         </div>
 
-                        <div style="font-size:14px;line-height:1.68;color:var(--text-primary);white-space:pre-wrap;">${narrative}</div>
+                        <div style="font-size:14.5px;line-height:1.72;color:var(--text-primary);white-space:pre-wrap;">${narrative}</div>
 
                         ${
                           ripple
-                            ? `<div style="background:rgba(16,185,129,0.09);border:1px solid rgba(16,185,129,0.35);border-radius:8px;padding:8px 12px;font-size:12.5px;color:#6ee7b7;display:flex;align-items:center;gap:8px;">
+                            ? `<div style="background:rgba(16,185,129,0.11);border:1px solid rgba(16,185,129,0.4);border-radius:8px;padding:9px 13px;font-size:13px;color:#6ee7b7;display:flex;align-items:center;gap:8px;">
                                 <span>🌊 <strong>Causal World Ripple:</strong> ${ripple}</span>
                               </div>`
                             : ""
@@ -1609,7 +1718,8 @@ function renderVisualNovelView(vp) {
 
   vp.innerHTML = `
     <div class="vn-stage ${vnUiHidden ? "ui-hidden" : ""}" id="vnStageRoot">
-      <!-- FULL-SCREEN GENERATED SCENE IMAGE (Environment + Characters, zero fake SVG sprites) -->
+      <!-- FULL-SCREEN CENTERED GENERATED SCENE IMAGE (Never overflows, with blurred ambient edge fill) -->
+      <img class="vn-backdrop-blur" src="${bgImage}" alt="" />
       <img class="vn-backdrop-img" id="vnSceneImg" src="${bgImage}" alt="Full-screen scene render" />
 
       <!-- ANIMATED STATIC SIGNAL OVERLAY WHEN NO GENERATED IMAGE IS PRESENT -->
@@ -1691,6 +1801,9 @@ function renderVisualNovelView(vp) {
           <button id="btnVnInspectPrompt" style="padding:5px 10px;font-size:12px;" title="Inspect exactly what was sent and withheld from the LLM">
             🔍 Inspect Prompt
           </button>
+          <button id="btnVnSystemLogs" style="padding:5px 10px;font-size:12px;border-color:rgba(56,189,248,0.45);color:#7dd3fc;" title="Open Live System, LLM, Agent, Image &amp; UI Telemetry Logs">
+            📋 Logs
+          </button>
           <button id="btnVnBacklog" style="padding:5px 10px;font-size:12px;">
             💬 History (${chatHistory.length})
           </button>
@@ -1715,7 +1828,15 @@ function renderVisualNovelView(vp) {
             isTurnInFlight
               ? `<div class="vn-sending-banner" id="vnSendingBanner">
                    <span class="wf-spinner"></span>
-                   <span>Simulating World, Present NPCs, 4–5 Off-Screen Locations &amp; Vector Memories... (Input Locked)</span>
+                   <span>Simulating World, Present NPCs (${presentNpcs.length}), Dynamic Off-Screen Locations &amp; Vector Memories via ${appState.providerSettings?.chatAgent?.provider?.toUpperCase() || "LLM"}...</span>
+                 </div>`
+              : ""
+          }
+          ${
+            lastVnTurnError && !isTurnInFlight
+              ? `<div style="background:rgba(220,38,38,0.18);border:1px solid #ef4444;border-radius:8px;padding:7px 12px;font-size:12px;color:#fca5a5;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                   <span>⚠️ <strong>Turn Error:</strong> ${lastVnTurnError}</span>
+                   <button id="btnDismissVnError" style="padding:2px 8px;font-size:11px;">✕</button>
                  </div>`
               : ""
           }
@@ -1760,7 +1881,7 @@ function renderVisualNovelView(vp) {
           <div class="vn-prose-viewport" id="vnProseBox">${activeProse}</div>
 
           <div class="vn-input-row">
-            <textarea id="vnActionInput" rows="2" ${isTurnInFlight ? "disabled" : ""} placeholder="${isTurnInFlight ? "⏳ Waiting for simulation response..." : "What do you do? (Enter to Send · Shift+Enter for New Line)..."}" autocomplete="off" style="flex:1;resize:none;line-height:1.4;"></textarea>
+            <textarea id="vnActionInput" rows="2" ${isTurnInFlight ? "disabled" : ""} placeholder="${isTurnInFlight ? "⏳ Waiting for simulation response..." : "What do you do? (Enter to Send · Shift+Enter for New Line)..."}" autocomplete="off" style="flex:1;resize:none;line-height:1.4;">${lastVnDraftText}</textarea>
             <button id="btnVnSendAction" class="btn-emerald" ${isTurnInFlight ? "disabled" : ""} style="padding:9px 18px;display:inline-flex;align-items:center;gap:6px;">
               ${isTurnInFlight ? `<span class="wf-spinner"></span> Sending...` : `Send ⏎`}
             </button>
@@ -1819,16 +1940,30 @@ function renderVisualNovelView(vp) {
   const selAnDepth = document.getElementById("selFloatingAnDepth");
   if (selAnDepth) selAnDepth.addEventListener("change", saveFloatingAnFn);
 
-  // Bind VN Stage controls with strict in-flight lock + spinner
+  const btnDismissErr = document.getElementById("btnDismissVnError");
+  if (btnDismissErr) {
+    btnDismissErr.addEventListener("click", () => {
+      lastVnTurnError = "";
+      renderVisualNovelView(vp);
+    });
+  }
+
+  // Bind VN Stage controls with strict in-flight lock + spinner + full logging
   const submitVnAction = async () => {
-    if (isTurnInFlight) return;
+    if (isTurnInFlight) {
+      logClientEvent("UI-TURN", "warn", "Ignored Enter/Send because isTurnInFlight=true");
+      return;
+    }
     const inputEl = document.getElementById("vnActionInput");
-    const text = inputEl.value.trim();
+    const text = (inputEl?.value || "").trim();
     if (!text) return;
-    inputEl.value = "";
+    lastVnTurnError = "";
+    lastVnDraftText = "";
+    if (inputEl) inputEl.value = "";
     vnViewingTurnIndex = null;
     isTurnInFlight = true;
-    setStatus("⏳ Simulating world, present NPCs, 4–5 off-screen locations & memories...");
+    logClientEvent("UI-TURN", "info", `User submitted turn action (${text.length} chars): "${text.slice(0, 100)}"`);
+    setStatus("⏳ Simulating world, present NPCs, dynamic off-screen locations & memories...");
     renderVisualNovelView(vp);
     try {
       const resp = await api("/api/turn", "POST", { userInput: text });
@@ -1836,6 +1971,20 @@ function renderVisualNovelView(vp) {
       isTurnInFlight = false;
       setStatus(`✅ Turn #${appState.chatHistory.length} complete (+${resp.result.elapsedMinutes}m · ${resp.result.newEvents.filter((e) => e.scope === "offscreen").length} off-screen locations simulated)`);
       renderAll();
+
+      // If live Graydient image rendering is running asynchronously in the background, poll once after 18s & 32s to refresh the scene image!
+      if (appState.providerSettings?.imageProviderType !== "svg_preview") {
+        setTimeout(async () => {
+          try {
+            const freshState = await api("/api/state");
+            if (freshState.chatHistory?.at(-1)?.image_url !== appState.chatHistory?.at(-1)?.image_url) {
+              appState = freshState;
+              setStatus("🎨 1:1 Scene Image rendered & updated via Graydient!");
+              if (currentView === "vn") renderVisualNovelView(vp);
+            }
+          } catch {}
+        }, 18000);
+      }
 
       if (autoReadTts) {
         const leadNpc = appState.npcs.find((n) => n.location_state.is_present);
@@ -1847,7 +1996,10 @@ function renderVisualNovelView(vp) {
       }
     } catch (err) {
       isTurnInFlight = false;
-      setStatus(`⚠️ Error sending turn: ${err.message || err}`);
+      lastVnDraftText = text;
+      lastVnTurnError = err.message || String(err);
+      logClientEvent("UI-TURN-ERROR", "error", `Turn submission failed: ${lastVnTurnError}`);
+      setStatus(`⚠️ Error sending turn: ${lastVnTurnError}`);
       renderAll();
     }
   };
@@ -1983,6 +2135,13 @@ function renderVisualNovelView(vp) {
   document.getElementById("btnVnInspectPrompt").addEventListener("click", () => {
     openPromptInspectorModal("full");
   });
+
+  const btnVnLogs = document.getElementById("btnVnSystemLogs");
+  if (btnVnLogs) {
+    btnVnLogs.addEventListener("click", () => {
+      openSystemLogsModal();
+    });
+  }
 
   document.getElementById("btnVnBacklog").addEventListener("click", () => {
     openInspectorDrawer("backlog");
@@ -3856,26 +4015,40 @@ function renderConnectionsView(vp) {
       </div>
 
       <div class="panel-card">
-        <div class="panel-title"><span>1. LLM Text Generation (OpenRouter &amp; NanoGPT)</span></div>
+        <div class="panel-title">
+          <span>1. LLM Text Generation (OpenRouter &amp; NanoGPT)</span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            ${
+              ps.hasNanoGptKey
+                ? `<span class="badge badge-emerald">✅ NanoGPT Key Saved</span>`
+                : ""
+            }
+            ${
+              ps.hasOpenRouterKey
+                ? `<span class="badge badge-sky">✅ OpenRouter Key Saved</span>`
+                : ""
+            }
+          </div>
+        </div>
         <label class="small-muted">
           <input type="checkbox" id="chkUseLiveLLM" ${ps.useLiveLLM ? "checked" : ""} />
           Enable Live External LLM Calls (When unchecked, uses built-in instant multi-agent simulation engine)
         </label>
         <div class="form-grid-3">
           <div>
-            <label class="field-label">Provider</label>
+            <label class="field-label">Active LLM Provider (Auto-Saves on Switch)</label>
             <select id="selLlmProvider" style="width:100%;">
+              <option value="nanogpt" ${ps.chatAgent.provider === "nanogpt" ? "selected" : ""}>NanoGPT (Native API — https://nano-gpt.com/api/v1)</option>
               <option value="openrouter" ${ps.chatAgent.provider === "openrouter" ? "selected" : ""}>OpenRouter (Native + KV Prompt Caching)</option>
-              <option value="nanogpt" ${ps.chatAgent.provider === "nanogpt" ? "selected" : ""}>NanoGPT (Native API)</option>
             </select>
           </div>
           <div>
             <label class="field-label">Chat / Narrator Model</label>
-            <input id="inputChatModel" value="${ps.chatAgent.model}" style="width:100%;" />
+            <input id="inputChatModel" value="${ps.chatAgent.model}" placeholder="e.g. deepseek-ai/DeepSeek-V3-0324 or google/gemini-2.5-flash" style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">API Token</label>
-            <input id="inputLlmToken" type="password" placeholder="sk-or-... or NanoGPT token" style="width:100%;" />
+            <label class="field-label">API Token ${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? "(✅ Saved on Disk)" : ""}</label>
+            <input id="inputLlmToken" type="password" value="${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? "•••SET•••" : ""}" placeholder="Enter NanoGPT or OpenRouter token..." style="width:100%;" />
           </div>
         </div>
       </div>
@@ -4005,6 +4178,18 @@ function renderConnectionsView(vp) {
   };
 
   document.getElementById("btnSaveProviders").addEventListener("click", saveProvidersFn);
+  const selProvEl = document.getElementById("selLlmProvider");
+  if (selProvEl) {
+    selProvEl.addEventListener("change", () => {
+      const modelInput = document.getElementById("inputChatModel");
+      if (selProvEl.value === "nanogpt" && modelInput.value === "google/gemini-2.5-flash") {
+        modelInput.value = "deepseek-ai/DeepSeek-V3-0324";
+      } else if (selProvEl.value === "openrouter" && modelInput.value === "deepseek-ai/DeepSeek-V3-0324") {
+        modelInput.value = "google/gemini-2.5-flash";
+      }
+      saveProvidersFn();
+    });
+  }
   const btnSaveImgOnly = document.getElementById("btnSaveImageProviderOnly");
   if (btnSaveImgOnly) {
     btnSaveImgOnly.addEventListener("click", saveProvidersFn);
@@ -4112,6 +4297,32 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (typeof fn === "function") {
       await fn();
     }
+  });
+
+  // Bind Live System & Agent Telemetry Logs Modal
+  const navLogsBtn = document.getElementById("navBtnSystemLogs");
+  if (navLogsBtn) {
+    navLogsBtn.addEventListener("click", openSystemLogsModal);
+  }
+  document.getElementById("btnCloseSystemLogsModal").addEventListener("click", closeSystemLogsModal);
+  document.getElementById("systemLogsModal").addEventListener("click", (e) => {
+    if (e.target.id === "systemLogsModal") closeSystemLogsModal();
+  });
+  document.getElementById("btnRefreshSystemLogs").addEventListener("click", refreshSystemLogsModalContent);
+  document.getElementById("btnClearSystemLogs").addEventListener("click", async () => {
+    const resp = await api("/api/logs/clear", "POST");
+    cachedSystemLogs = resp.logs || [];
+    renderSystemLogsModalContent();
+  });
+  document.getElementById("btnCopySystemLogs").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(cachedSystemLogs, null, 2));
+      setStatus("📋 Copied all system logs to clipboard!");
+    } catch {}
+  });
+  document.getElementById("systemLogsSearchInput").addEventListener("input", (e) => {
+    systemLogsFilterQuery = e.target.value;
+    renderSystemLogsModalContent();
   });
 
   document.getElementById("btnClosePromptModal").addEventListener("click", closePromptInspectorModal);

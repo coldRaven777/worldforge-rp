@@ -297,6 +297,19 @@ function findNestedRenderHash(obj: unknown): string | null {
   return null;
 }
 
+export type ImageLogHook = (entry: {
+  level: "info" | "warn" | "error";
+  category: string;
+  message: string;
+  details?: Record<string, unknown>;
+}) => void;
+
+let globalImageLogger: ImageLogHook | null = null;
+
+export function setGlobalImageLogger(fn: ImageLogHook): void {
+  globalImageLogger = fn;
+}
+
 async function generateViaGraydient(
   config: GraydientConfig,
   req: Txt2ImgRequest
@@ -304,8 +317,9 @@ async function generateViaGraydient(
   const baseUrl = "https://my.graydient.ai/api/v3";
   const key = config.apiKey.trim();
   const slug = (config.workflowSlug || "").replace(/^\/+/, "").trim();
-  const width = Math.min(1440, Math.max(256, Number(req.width) || 1024));
-  const height = Math.min(1440, Math.max(256, Number(req.height) || 1024));
+  const width = Math.min(1440, Math.max(256, Number(req.width) || 1280));
+  const height = Math.min(1440, Math.max(256, Number(req.height) || 720));
+  const startedAt = Date.now();
 
   // Graydient v3 expresses workflow, negative prompt, seed, and size directly inside the prompt string:
   let grayPrompt: string;
@@ -326,6 +340,18 @@ async function generateViaGraydient(
     grayPrompt += ` /size:${width}x${height}`;
   }
 
+  globalImageLogger?.({
+    level: "info",
+    category: "IMAGE-GRAYDIENT",
+    message: `Submitting 1:1 scene render to Graydient v3 (workflow: /${slug || "render"}, size: ${width}x${height})`,
+    details: {
+      workflowSlug: slug,
+      width,
+      height,
+      grayPrompt,
+    },
+  });
+
   const submitResult = await fetch(`${baseUrl}/render/`, {
     method: "POST",
     headers: {
@@ -342,6 +368,12 @@ async function generateViaGraydient(
 
   if (!submitResult.ok) {
     const errText = await submitResult.text();
+    globalImageLogger?.({
+      level: "error",
+      category: "IMAGE-ERROR",
+      message: `Graydient HTTP ${submitResult.status}: ${errText.slice(0, 300)}`,
+      details: { status: submitResult.status, error: errText },
+    });
     throw new Error(`[Graydient] HTTP ${submitResult.status}: ${errText}`);
   }
 
@@ -364,6 +396,12 @@ async function generateViaGraydient(
       if (settled) return;
       settled = true;
       cleanup();
+      globalImageLogger?.({
+        level: "info",
+        category: "IMAGE-DONE",
+        message: `✓ Graydient render completed in ${Date.now() - startedAt}ms → ${url}`,
+        details: { imageUrl: url, elapsedMs: Date.now() - startedAt },
+      });
       resolveOriginal(url);
     };
 
@@ -371,6 +409,12 @@ async function generateViaGraydient(
       if (settled) return;
       settled = true;
       cleanup();
+      globalImageLogger?.({
+        level: "error",
+        category: "IMAGE-ERROR",
+        message: `✗ Graydient render failed after ${Date.now() - startedAt}ms: ${err.message}`,
+        details: { error: err.message, elapsedMs: Date.now() - startedAt },
+      });
       rejectOriginal(err);
     };
 
