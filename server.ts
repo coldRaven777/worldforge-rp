@@ -50,12 +50,15 @@ import {
   type GraydientWorkflowInfo,
   type ImageProviderConfig,
 } from "./src/providers/image.ts";
+import { cooldownRemainingMs, isTrustedLocalOrigin, resolveConnectionTestKey } from "./src/providers/connection-test.ts";
 import { computeMemoryEmbedding, rankNpcMemoriesHybrid } from "./src/engine/vector-memory.ts";
 import { advanceIngameDatetime, calculateRealisticActionCost, stepLadder } from "./src/engine/time.ts";
 import { extractNewNpcName, inferNpcGender } from "./src/engine/npc-input.ts";
 import { buildNpcCardFromRawLlmObject } from "./src/engine/npc-factory.ts";
 
 let cachedGraydientWorkflows: GraydientWorkflowInfo[] = [...CURATED_GRAYDIENT_WORKFLOWS];
+const LLM_PROVIDER_TEST_COOLDOWN_MS = 15_000;
+const lastLlmProviderTestAt = new Map<string, number>();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -473,13 +476,13 @@ let providerSettings: {
 function syncActiveLlmCredentials(): void {
   const activeProv = providerSettings.chatAgent.provider;
   if (activeProv === "nanogpt") {
-    const key = providerSettings.nanoGptApiKey || providerSettings.chatAgent.apiKey || discoveredNanoGptKey;
+    const key = providerSettings.nanoGptApiKey || providerSettings.chatAgent.apiKey;
     providerSettings.chatAgent.apiKey = key;
     providerSettings.utilityAgent.provider = "nanogpt";
     providerSettings.utilityAgent.apiKey = key;
     providerSettings.utilityAgent.model = providerSettings.chatAgent.model;
   } else {
-    const key = providerSettings.openRouterApiKey || providerSettings.chatAgent.apiKey || discoveredApiKey;
+    const key = providerSettings.openRouterApiKey || providerSettings.chatAgent.apiKey;
     providerSettings.chatAgent.apiKey = key;
     providerSettings.utilityAgent.provider = "openrouter";
     providerSettings.utilityAgent.apiKey = key;
@@ -2452,9 +2455,11 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://127.0.0.1:4321");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method !== "GET" && req.method !== "HEAD" && !isTrustedLocalOrigin(req.headers.origin, req.headers.host)) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: false, code: "origin_not_allowed" }));
+    return;
+  }
 
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -3507,11 +3512,167 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/providers/test") {
+      const body = await readBody(req);
+      const provider = String(body.provider || providerSettings.chatAgent.provider).toLowerCase();
+      if (process.env.WF_OFFLINE_TEST === "1" && !["comfyui", "piper"].includes(provider)) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, code: "offline_test_mode", provider }));
+        return;
+      }
+      const suppliedKey = body.apiKey;
+
+      if (provider === "openrouter" || provider === "nanogpt") {
+        const apiKey = resolveConnectionTestKey(provider, suppliedKey, providerSettings);
+        if (!apiKey) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "missing_key", provider }));
+          return;
+        }
+        const model = String(body.model || providerSettings.chatAgent.model).trim();
+        if (!model) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "missing_model", provider }));
+          return;
+        }
+        const now = Date.now();
+        const lastTestAt = lastLlmProviderTestAt.get(provider) ?? 0;
+        const retryAfterMs = cooldownRemainingMs(lastTestAt, now, LLM_PROVIDER_TEST_COOLDOWN_MS);
+        if (retryAfterMs > 0) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "cooldown", provider, retryAfterMs }));
+          return;
+        }
+        lastLlmProviderTestAt.set(provider, now);
+        const startedAt = now;
+        try {
+          const response = await callLLM({
+            config: {
+              provider,
+              apiKey,
+              model,
+              temperature: 0,
+              maxTokens: 8,
+              enablePromptCaching: false,
+            },
+            messages: [{ role: "user", content: "Reply with exactly PONG for this connectivity test." }],
+            label: "Provider connection test",
+            allowSmallMaxTokens: true,
+            timeoutMs: 20_000,
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: Boolean(response.trim()),
+            code: response.trim() ? "connected" : "empty_response",
+            provider,
+            model,
+            elapsedMs: Date.now() - startedAt,
+          }));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const upstreamStatus = message.match(/HTTP (\d{3})/)?.[1] ?? null;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: false,
+            code: upstreamStatus ? "provider_error" : "network_error",
+            provider,
+            model,
+            status: upstreamStatus,
+          }));
+        }
+        return;
+      }
+
+      if (provider === "graydient") {
+        const apiKey = resolveConnectionTestKey(provider, suppliedKey, providerSettings);
+        if (!apiKey) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "missing_key", provider }));
+          return;
+        }
+        const result = await fetchGraydientWorkflows(apiKey);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ok: result.source === "live_api",
+          code: result.source === "live_api" ? "connected" : "provider_error",
+          provider,
+          workflowCount: result.source === "live_api" ? result.workflows.length : 0,
+          source: result.source,
+        }));
+        return;
+      }
+
+      if (provider === "comfyui") {
+        let endpoint;
+        try {
+          endpoint = new URL(String(body.endpoint || providerSettings.comfyBaseUrl));
+        } catch {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "invalid_endpoint", provider }));
+          return;
+        }
+        const host = endpoint.hostname.toLowerCase();
+        if (!(["localhost", "127.0.0.1", "[::1]"].includes(host)) || !["http:", "https:"].includes(endpoint.protocol)) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "local_endpoint_only", provider }));
+          return;
+        }
+        try {
+          const response = await fetch(new URL("/system_stats", endpoint), {
+            signal: AbortSignal.timeout(4000),
+            redirect: "manual",
+          });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: response.ok,
+            code: response.ok ? "connected" : "provider_error",
+            provider,
+            status: response.status,
+          }));
+        } catch {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, code: "network_error", provider }));
+        }
+        return;
+      }
+
+      if (provider === "piper") {
+        const executable = path.join(__dirname, "piper", "piper.exe");
+        const voiceModel = path.join(__dirname, "piper", "voices", "en_US-lessac-medium.onnx");
+        const available = fs.existsSync(executable) && fs.existsSync(voiceModel);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ok: available,
+          code: available ? "connected" : "service_missing",
+          provider,
+        }));
+        return;
+      }
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, code: "unsupported_test", provider }));
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/providers/update") {
       const body = await readBody(req);
+      const clearOpenRouterKey = body.clearOpenRouterKey === true;
+      const clearNanoGptKey = body.clearNanoGptKey === true;
+      const clearGraydientKey = body.clearGraydientKey === true;
+      const clearFalKey = body.clearFalKey === true;
+      if (clearOpenRouterKey) providerSettings.openRouterApiKey = "";
+      if (clearNanoGptKey) providerSettings.nanoGptApiKey = "";
+      if (clearGraydientKey) providerSettings.graydientApiKey = "";
+      if (clearFalKey) providerSettings.falApiKey = "";
+      if (clearGraydientKey && providerSettings.imageProviderType === "graydient") providerSettings.imageProviderType = "svg_preview";
+      if (clearFalKey && providerSettings.imageProviderType === "fal") providerSettings.imageProviderType = "svg_preview";
       if (typeof body.useLiveLLM === "boolean") providerSettings.useLiveLLM = body.useLiveLLM;
       if (typeof body.imageProviderType === "string") {
         providerSettings.imageProviderType = body.imageProviderType as typeof providerSettings.imageProviderType;
+      }
+      if ((clearOpenRouterKey && providerSettings.chatAgent.provider === "openrouter") || (clearNanoGptKey && providerSettings.chatAgent.provider === "nanogpt")) {
+        providerSettings.chatAgent.apiKey = "";
+        providerSettings.useLiveLLM = false;
       }
       if (
         typeof body.graydientApiKey === "string" &&
@@ -3557,11 +3718,7 @@ const server = http.createServer(async (req, res) => {
           ...providerSettings.chatAgent,
           provider: nextProv,
           model: String(ca.model ?? providerSettings.chatAgent.model),
-          apiKey:
-            incomingKey ||
-            (nextProv === "nanogpt"
-              ? providerSettings.nanoGptApiKey || discoveredNanoGptKey
-              : providerSettings.openRouterApiKey || discoveredApiKey),
+          apiKey: incomingKey || (nextProv === "nanogpt" ? providerSettings.nanoGptApiKey : providerSettings.openRouterApiKey),
         };
       }
       syncActiveLlmCredentials();

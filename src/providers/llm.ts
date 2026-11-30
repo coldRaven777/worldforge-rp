@@ -66,8 +66,10 @@ export async function callLLM(params: {
   messages: ChatMessage[];
   jsonMode?: boolean;
   label?: string;
+  allowSmallMaxTokens?: boolean;
+  timeoutMs?: number;
 }): Promise<string> {
-  const { config, messages, jsonMode, label = "LLM Call" } = params;
+  const { config, messages, jsonMode, label = "LLM Call", allowSmallMaxTokens = false, timeoutMs } = params;
   const url = PROVIDER_ENDPOINTS[config.provider] || PROVIDER_ENDPOINTS.openrouter;
   const startedAt = Date.now();
 
@@ -115,11 +117,17 @@ export async function callLLM(params: {
     headers["X-Title"] = "WorldForge RP";
   }
 
-  const effectiveMaxTokens = Math.max(config.maxTokens ?? 8192, 16384);
+  const effectiveMaxTokens = allowSmallMaxTokens
+    ? Math.max(1, Math.min(config.maxTokens ?? 8, 64))
+    : Math.max(config.maxTokens ?? 8192, 16384);
+  const signal = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? AbortSignal.timeout(timeoutMs)
+    : undefined;
   const doRequest = async (includeResponseFormat: boolean, includeReasoningEffort = true) => {
     return fetch(url, {
       method: "POST",
       headers,
+      signal,
       body: JSON.stringify({
         model: config.model,
         messages: formattedMessages,

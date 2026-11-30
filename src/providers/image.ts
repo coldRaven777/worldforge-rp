@@ -195,7 +195,8 @@ export const CURATED_GRAYDIENT_WORKFLOWS: GraydientWorkflowInfo[] = [
  * reading `w.attributes.supports_txt2img`, `w.attributes.slug`, and `w.attributes.name`.
  */
 export async function fetchGraydientWorkflows(
-  apiKey?: string
+  apiKey?: string,
+  timeoutMs = 8_000
 ): Promise<{ workflows: GraydientWorkflowInfo[]; source: "live_api" | "curated_catalog"; error?: string }> {
   if (!apiKey || !apiKey.trim()) {
     return { workflows: CURATED_GRAYDIENT_WORKFLOWS, source: "curated_catalog" };
@@ -204,6 +205,8 @@ export async function fetchGraydientWorkflows(
     "https://my.graydient.ai/api/v3/workflows/?per_page=1000",
     "https://app.graydient.ai/api/v3/workflows/?per_page=1000",
   ];
+  const boundedTimeoutMs = Number.isFinite(timeoutMs) ? Math.min(30_000, Math.max(1, timeoutMs)) : 8_000;
+  const timeoutSignal = AbortSignal.timeout(boundedTimeoutMs);
   let lastError = "";
   for (const url of endpoints) {
     try {
@@ -213,6 +216,7 @@ export async function fetchGraydientWorkflows(
           Accept: "application/vnd.api+json",
           Authorization: `Bearer ${apiKey.trim()}`,
         },
+        signal: timeoutSignal,
       });
       if (!res.ok) {
         lastError = `HTTP ${res.status}`;
@@ -246,6 +250,7 @@ export async function fetchGraydientWorkflows(
     } catch (e) {
       lastError = (e as Error).message;
     }
+    if (timeoutSignal.aborted) break;
   }
   return {
     workflows: CURATED_GRAYDIENT_WORKFLOWS,

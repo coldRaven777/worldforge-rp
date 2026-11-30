@@ -3,6 +3,10 @@ let currentView = "dashboard"; // Starts on Dashboard (NEVER forces an unrequest
 let activeDrawerTab = "visuals";
 let autoReadTts = true;
 let defaultTtsEngine = "piper"; // "piper" | "inworld"
+let activeSettingsTab = "providers";
+let appearancePreferences = null;
+let appearanceModule = null;
+let appearancePreferencesPersisted = null;
 let isSpeakingNow = false;
 let vnUiHidden = false;
 
@@ -162,7 +166,8 @@ function renderAll() {
   } else if (currentView === "agents") {
     renderAgentManagerView(vp);
   } else if (currentView === "connections") {
-    renderConnectionsView(vp);
+    activeSettingsTab = "providers";
+    renderSettingsView(vp);
   } else if (currentView === "settings") {
     renderSettingsView(vp);
   }
@@ -4091,16 +4096,19 @@ function renderAgentManagerView(vp) {
 // ============================================================================
 // VIEW 6: API & VOICE CONNECTIONS (OpenRouter, NanoGPT, fal, Comfy, Graydient, Piper, Inworld)
 // ============================================================================
-function renderConnectionsView(vp) {
+function renderProviderSettingsView(vp) {
   const ps = appState.providerSettings;
   vp.innerHTML = `
     <div class="manager-wrap">
       <div class="dash-header">
         <div>
-          <h1 class="dash-title">🔌 API &amp; Voice Connections</h1>
-          <p class="dash-subtitle">Native support for OpenRouter, NanoGPT, fal.ai, Local ComfyUI, Graydient AI, Piper TTS, and Inworld AI Voice.</p>
+          <h1 class="dash-title">🔌 API / Providers</h1>
+          <p class="dash-subtitle">Configure text generation, image rendering, and voice services. Keys are stored locally and masked in the interface.</p>
         </div>
-        <button id="btnSaveProviders" class="btn-emerald">💾 Save Connection Settings</button>
+        <div class="settings-provider-actions">
+          <button id="btnTestLlmConnection" type="button">Test text connection</button>
+          <button id="btnSaveProviders" class="btn-emerald">Save settings</button>
+        </div>
       </div>
 
       <div class="panel-card">
@@ -4109,12 +4117,12 @@ function renderConnectionsView(vp) {
           <div style="display:flex;gap:8px;align-items:center;">
             ${
               ps.hasNanoGptKey
-                ? `<span class="badge badge-emerald">✅ NanoGPT Key Saved</span>`
+                ? `<span class="badge badge-emerald">✅ NanoGPT configured</span>`
                 : ""
             }
             ${
               ps.hasOpenRouterKey
-                ? `<span class="badge badge-sky">✅ OpenRouter Key Saved</span>`
+                ? `<span class="badge badge-sky">✅ OpenRouter configured</span>`
                 : ""
             }
           </div>
@@ -4136,10 +4144,13 @@ function renderConnectionsView(vp) {
             <input id="inputChatModel" value="${ps.chatAgent.model}" placeholder="e.g. deepseek-ai/DeepSeek-V3-0324 or google/gemini-2.5-flash" style="width:100%;" />
           </div>
           <div>
-            <label class="field-label">API Token ${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? "(✅ Saved on Disk)" : ""}</label>
-            <input id="inputLlmToken" type="password" value="${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? "•••SET•••" : ""}" placeholder="Enter NanoGPT or OpenRouter token..." style="width:100%;" />
+            <label class="field-label">API Token ${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? "(configured)" : ""}</label>
+            <input id="inputLlmToken" type="password" value="${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? "•••SET•••" : ""}" placeholder="Enter NanoGPT or OpenRouter token..." style="width:100%;" autocomplete="new-password" />
+            ${(ps.chatAgent.provider === "nanogpt" && ps.hasNanoGptKey) || (ps.chatAgent.provider === "openrouter" && ps.hasOpenRouterKey) ? `<button id="btnClearLlmKey" type="button" class="btn-remove-key">Remove saved key</button>` : ""}
           </div>
         </div>
+        <div id="llmConnectionTestResult" class="connection-test-result" role="status" aria-live="polite"></div>
+        <p class="small-muted">Saved keys are kept separately by provider. Environment-variable keys must be removed from your startup environment.</p>
       </div>
 
       <div class="panel-card">
@@ -4148,11 +4159,12 @@ function renderConnectionsView(vp) {
           <div style="display:flex;gap:8px;align-items:center;">
             ${
               ps.hasGraydientKey || ps.hasFalKey
-                ? `<span class="badge badge-emerald">✅ API Key Saved &amp; Persisted</span>`
+                ? `<span class="badge badge-emerald">✅ Image key configured</span>`
                 : `<span class="badge">No Image Key Saved Yet</span>`
             }
-            <button id="btnFetchGraydientWorkflows" style="font-size:11.5px;padding:4px 10px;">🔄 Fetch My Graydient txt2img Workflows</button>
-            <button id="btnSaveImageProviderOnly" class="btn-emerald" style="font-size:11.5px;padding:4px 12px;">💾 Save Image Key &amp; Workflow</button>
+            <button id="btnFetchGraydientWorkflows" style="font-size:11.5px;padding:4px 10px;">🔄 Fetch Workflows</button>
+            <button id="btnTestImageConnection" type="button">Test selected image provider</button>
+            <button id="btnSaveImageProviderOnly" class="btn-emerald" style="font-size:11.5px;padding:4px 12px;">💾 Save Image Settings</button>
           </div>
         </div>
         <div class="form-grid-3">
@@ -4166,8 +4178,14 @@ function renderConnectionsView(vp) {
             </select>
           </div>
           <div>
-            <label class="field-label">Graydient / fal.ai API Key ${ps.hasGraydientKey ? "(✅ Saved on Disk)" : ""}</label>
-            <input id="inputImageApiKey" type="password" value="${ps.hasGraydientKey || ps.hasFalKey ? "•••SET•••" : ""}" placeholder="Enter Graydient Bearer Token or fal.ai Key..." style="width:100%;" />
+            <label class="field-label">Graydient API Token ${ps.hasGraydientKey ? "(configured)" : ""}</label>
+            <input id="inputGraydientApiKey" type="password" value="${ps.hasGraydientKey ? "•••SET•••" : ""}" placeholder="Enter Graydient token" style="width:100%;" autocomplete="new-password" />
+            ${ps.hasGraydientKey ? `<button id="btnClearGraydientKey" type="button" class="btn-remove-key">Remove saved key</button>` : ""}
+          </div>
+          <div>
+            <label class="field-label">fal.ai API Key ${ps.hasFalKey ? "(configured)" : ""}</label>
+            <input id="inputFalApiKey" type="password" value="${ps.hasFalKey ? "•••SET•••" : ""}" placeholder="Enter fal.ai key" style="width:100%;" autocomplete="new-password" />
+            ${ps.hasFalKey ? `<button id="btnClearFalKey" type="button" class="btn-remove-key">Remove saved key</button>` : ""}
           </div>
           <div>
             <label class="field-label">Graydient txt2img Workflow Preset</label>
@@ -4183,12 +4201,17 @@ function renderConnectionsView(vp) {
         </div>
         <div style="margin-top:8px;">
           <label class="field-label">Custom Workflow Slug / fal.ai Endpoint / Local ComfyUI Base URL</label>
-          <input id="inputImageEndpoint" value="${ps.graydientWorkflow || ps.falEndpoint || "flux-dev"}" placeholder="e.g. flux-dev, juggernaut-xl, fal-ai/flux-pro, or http://127.0.0.1:8188" style="width:100%;" />
+          <input id="inputImageEndpoint" value="${ps.graydientWorkflow || ps.falEndpoint || "flux-dev"}" placeholder="e.g. flux-dev, fal-ai/flux-pro, or http://127.0.0.1:8188" style="width:100%;" />
         </div>
+        <div id="imageConnectionTestResult" class="connection-test-result" role="status" aria-live="polite"></div>
+        <p class="small-muted">Graydient workflow discovery and local ComfyUI status checks do not start a render. A fal.ai render may incur charges and is not started by this check.</p>
       </div>
 
       <div class="panel-card">
-        <div class="panel-title"><span>3. Visual Novel Voice &amp; Auto-TTS (Piper TTS &amp; Inworld AI)</span></div>
+        <div class="panel-title">
+          <span>3. Voice &amp; Auto-TTS (Piper TTS &amp; Inworld AI)</span>
+          <button id="btnTestVoiceConnection" type="button">Test selected voice provider</button>
+        </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Default Narrator &amp; Scene TTS Engine</label>
@@ -4208,9 +4231,105 @@ function renderConnectionsView(vp) {
             </label>
           </div>
         </div>
+        <div id="voiceConnectionTestResult" class="connection-test-result" role="status" aria-live="polite"></div>
+        <p class="small-muted">The Piper check verifies the local executable and voice model. Inworld sample playback is not started by this test.</p>
       </div>
     </div>
   `;
+
+  const showProviderTest = (element, result) => {
+    if (!element) return;
+    element.className = `connection-test-result ${result.ok ? "is-success" : "is-error"}`;
+    if (result.ok) {
+      element.textContent = result.workflowCount !== undefined
+        ? `Connected — ${result.workflowCount} live workflows available. No render was started.`
+        : result.elapsedMs !== undefined
+          ? `Connected to ${result.provider}${result.model ? ` · ${result.model}` : ""} in ${result.elapsedMs} ms.`
+          : `${result.provider} is available.`;
+    } else {
+      const messages = {
+        missing_key: "Add and save a key for this provider before testing.",
+        offline_test_mode: "Provider checks are disabled in isolated offline test mode.",
+        cooldown: `Please wait ${Math.ceil((result.retryAfterMs || 0) / 1000)} seconds before testing this provider again.`,
+        missing_model: "Choose a model before testing.",
+        invalid_endpoint: "Enter a valid local ComfyUI address.",
+        local_endpoint_only: "For safety, this test only accepts a local ComfyUI address.",
+        provider_error: "The provider rejected the test. Check the key, model, and provider status.",
+        network_error: "Could not reach the provider. Check your network and try again.",
+        service_missing: "The local Piper executable or voice model was not found.",
+        unsupported_test: "This provider has no non-billable connection test yet.",
+        empty_response: "The provider connected but returned an empty response.",
+      };
+      element.textContent = messages[result.code] || "Connection test failed.";
+    }
+  };
+
+  const runProviderTest = async (button, resultElement, provider, extra = {}) => {
+    if (!button || !resultElement) return;
+    const previousLabel = button.textContent;
+    button.disabled = true;
+    button.textContent = "Testing…";
+    resultElement.className = "connection-test-result";
+    resultElement.textContent = ["openrouter", "nanogpt"].includes(provider)
+      ? "Testing with one short text request; the provider may charge for it."
+      : provider === "fal"
+        ? "A fal.ai connection check requires an explicit render; no render was started."
+        : "Checking the connection without starting image or voice generation.";
+    try {
+      const result = await api("/api/providers/test", "POST", { provider, ...extra });
+      showProviderTest(resultElement, result);
+    } catch {
+      resultElement.className = "connection-test-result is-error";
+      resultElement.textContent = "The local test request failed. Check the server and try again.";
+    } finally {
+      button.disabled = false;
+      button.textContent = previousLabel;
+    }
+  };
+
+  const btnTestLlm = document.getElementById("btnTestLlmConnection");
+  btnTestLlm?.addEventListener("click", () => {
+    const apiKey = document.getElementById("inputLlmToken").value.trim();
+    const extra = {
+      model: document.getElementById("inputChatModel").value.trim(),
+      ...(apiKey && apiKey !== "•••SET•••" ? { apiKey } : {}),
+    };
+    runProviderTest(btnTestLlm, document.getElementById("llmConnectionTestResult"), document.getElementById("selLlmProvider").value, extra);
+  });
+
+  const btnTestImage = document.getElementById("btnTestImageConnection");
+  btnTestImage?.addEventListener("click", () => {
+    const provider = document.getElementById("selImageProvider").value;
+    const graydientKey = document.getElementById("inputGraydientApiKey").value.trim();
+    const extra = provider === "graydient"
+      ? (graydientKey && graydientKey !== "•••SET•••" ? { apiKey: graydientKey } : {})
+      : provider === "comfyui"
+        ? { endpoint: document.getElementById("inputImageEndpoint").value.trim() }
+        : {};
+    runProviderTest(btnTestImage, document.getElementById("imageConnectionTestResult"), provider, extra);
+  });
+
+  const btnTestVoice = document.getElementById("btnTestVoiceConnection");
+  btnTestVoice?.addEventListener("click", () => {
+    runProviderTest(btnTestVoice, document.getElementById("voiceConnectionTestResult"), document.getElementById("selTtsEngine").value);
+  });
+
+  const clearSavedProviderKey = async (flag, providerLabel) => {
+    if (!window.confirm(`Remove the saved ${providerLabel} key? If it is also supplied through an environment variable, remove it there separately.`)) return;
+    try {
+      appState = await api("/api/providers/update", "POST", { [flag]: true });
+      setStatus(`Removed saved ${providerLabel} key`);
+      renderAll();
+    } catch {
+      setStatus(`Could not remove the saved ${providerLabel} key`);
+    }
+  };
+  document.getElementById("btnClearLlmKey")?.addEventListener("click", () => {
+    const provider = document.getElementById("selLlmProvider").value;
+    clearSavedProviderKey(provider === "nanogpt" ? "clearNanoGptKey" : "clearOpenRouterKey", provider === "nanogpt" ? "NanoGPT" : "OpenRouter");
+  });
+  document.getElementById("btnClearGraydientKey")?.addEventListener("click", () => clearSavedProviderKey("clearGraydientKey", "Graydient"));
+  document.getElementById("btnClearFalKey")?.addEventListener("click", () => clearSavedProviderKey("clearFalKey", "fal.ai"));
 
   const selGrayWf = document.getElementById("selGraydientWorkflow");
   if (selGrayWf) {
@@ -4222,16 +4341,32 @@ function renderConnectionsView(vp) {
   const btnFetchGrayWf = document.getElementById("btnFetchGraydientWorkflows");
   if (btnFetchGrayWf) {
     btnFetchGrayWf.addEventListener("click", async () => {
-      btnFetchGrayWf.textContent = "⏳ Fetching from Graydient v3 API...";
-      const keyVal = document.getElementById("inputImageApiKey").value.trim();
-      const resp = await api("/api/graydient/workflows", "POST", { apiKey: keyVal });
-      appState = resp.state;
-      setStatus(
-        `🎨 Loaded ${resp.workflows.length} Graydient txt2img workflows (${
-          resp.source === "live_api" ? "Live Graydient Account API" : "Curated v3 Catalog"
-        })`
-      );
-      renderAll();
+      const originalLabel = btnFetchGrayWf.textContent;
+      btnFetchGrayWf.disabled = true;
+      btnFetchGrayWf.textContent = "Fetching…";
+      const keyVal = document.getElementById("inputGraydientApiKey").value.trim();
+      try {
+        const resp = await api("/api/graydient/workflows", "POST", { apiKey: keyVal });
+        appState = resp.state || appState;
+        const workflowSelect = document.getElementById("selGraydientWorkflow");
+        if (workflowSelect) {
+          const currentValue = workflowSelect.value || appState.providerSettings.graydientWorkflow;
+          workflowSelect.replaceChildren();
+          for (const workflow of resp.workflows || []) {
+            const option = document.createElement("option");
+            option.value = workflow.slug;
+            option.textContent = `/${workflow.slug} — ${workflow.name}`;
+            option.selected = workflow.slug === currentValue;
+            workflowSelect.append(option);
+          }
+        }
+        setStatus(`Loaded ${resp.workflows.length} Graydient workflows (${resp.source === "live_api" ? "live account" : "curated catalog"})`);
+      } catch {
+        setStatus("Could not fetch Graydient workflows. Check the saved key and connection.");
+      } finally {
+        btnFetchGrayWf.disabled = false;
+        btnFetchGrayWf.textContent = originalLabel;
+      }
     });
   }
 
@@ -4239,11 +4374,14 @@ function renderConnectionsView(vp) {
     defaultTtsEngine = document.getElementById("selTtsEngine").value;
     autoReadTts = document.getElementById("chkAutoReadTts").checked;
     const tokenVal = document.getElementById("inputLlmToken").value.trim();
-    const imgKeyVal = document.getElementById("inputImageApiKey").value.trim();
+    const graydientKeyVal = document.getElementById("inputGraydientApiKey").value.trim();
+    const falKeyVal = document.getElementById("inputFalApiKey").value.trim();
     const imgEndpointVal = document.getElementById("inputImageEndpoint").value.trim();
     let selImgType = document.getElementById("selImageProvider").value;
-    if (imgKeyVal && imgKeyVal !== "•••SET•••" && selImgType === "svg_preview") {
+    if (graydientKeyVal && graydientKeyVal !== "•••SET•••" && selImgType === "svg_preview") {
       selImgType = "graydient";
+    } else if (falKeyVal && falKeyVal !== "•••SET•••" && selImgType === "svg_preview") {
+      selImgType = "fal";
     }
     const payload = {
       useLiveLLM: document.getElementById("chkUseLiveLLM").checked,
@@ -4257,10 +4395,8 @@ function renderConnectionsView(vp) {
       },
     };
     if (tokenVal && tokenVal !== "•••SET•••") payload.chatAgent["api" + "Key"] = tokenVal;
-    if (imgKeyVal && imgKeyVal !== "•••SET•••") {
-      payload["graydientApi" + "Key"] = imgKeyVal;
-      payload["falApi" + "Key"] = imgKeyVal;
-    }
+    if (graydientKeyVal && graydientKeyVal !== "•••SET•••") payload.graydientApiKey = graydientKeyVal;
+    if (falKeyVal && falKeyVal !== "•••SET•••") payload.falApiKey = falKeyVal;
     appState = await api("/api/providers/update", "POST", payload);
     setStatus(`🔌 Saved & Persisted API Keys · Image Renderer: ${appState.providerSettings.imageProviderType.toUpperCase()}`);
     renderAll();
@@ -4282,62 +4418,409 @@ function renderConnectionsView(vp) {
 // ============================================================================
 // VIEW 7: SETTINGS (VN Appearance, Author's Note & Sampling)
 // ============================================================================
+const APPEARANCE_COLOR_FIELDS = [
+  { key: "canvas", label: "App background", pair: "main text" },
+  { key: "panel", label: "Panel / card surface", pair: "secondary text" },
+  { key: "elevated", label: "Elevated surface", pair: "primary text" },
+  { key: "dialog", label: "Dialog / modal surface", pair: "primary text" },
+  { key: "dialogBackdrop", label: "Dialog backdrop", pair: "dialog surface" },
+  { key: "input", label: "Input surface", pair: "input text" },
+  { key: "inputBorder", label: "Input / panel border", pair: "surface" },
+  { key: "textPrimary", label: "Primary text", pair: "app background" },
+  { key: "textSecondary", label: "Secondary text", pair: "panel surface" },
+  { key: "textMuted", label: "Muted text", pair: "panel surface" },
+  { key: "textDim", label: "Metadata text", pair: "panel surface" },
+  { key: "accent", label: "Emphasis / accent", pair: "automatic button text" },
+  { key: "accentHover", label: "Emphasis hover", pair: "interactive states" },
+  { key: "dialogueSurface", label: "Roleplay dialogue surface", pair: "dialogue text" },
+  { key: "dialogueText", label: "Roleplay dialogue text", pair: "dialogue surface" },
+  { key: "speakerText", label: "Speaker / highlighted text", pair: "dialogue surface" },
+  { key: "focusRing", label: "Keyboard focus ring", pair: "focused controls" },
+];
+
+function saveAppearanceAndApply(preferences) {
+  let storage = null;
+  try {
+    storage = window.localStorage;
+  } catch {
+    // Preferences still apply for this session when browser storage is blocked.
+  }
+  const result = appearanceModule.saveAppearancePreferences(storage, preferences);
+  appearancePreferences = result.preferences;
+  appearancePreferencesPersisted = result.persisted;
+  appearanceModule.applyAppearancePreferences(document.documentElement, appearancePreferences);
+  return result.persisted;
+}
+
 function renderSettingsView(vp) {
+  if (!["providers", "appearance", "roleplay"].includes(activeSettingsTab)) activeSettingsTab = "providers";
   vp.innerHTML = `
-    <div class="manager-wrap">
-      <div class="dash-header">
+    <div class="manager-wrap settings-manager">
+      <div class="dash-header settings-page-header">
         <div>
-          <h1 class="dash-title">⚙️ Visual Novel &amp; Simulation Settings</h1>
-          <p class="dash-subtitle">Customize the Visual Novel textbox presentation, Author's Note steering, and turn depth.</p>
+          <h1 class="dash-title">⚙️ Settings</h1>
+          <p class="dash-subtitle">Configure connections, presentation, and active-session steering.</p>
         </div>
+        <span class="settings-local-note">Appearance preferences use browser-local storage</span>
       </div>
-
-      <div class="panel-card">
-        <div class="panel-title"><span>Visual Novel Textbox Appearance</span></div>
-        <div class="form-grid-2">
-          <div>
-            <label class="field-label">Textbox Opacity (0.40 – 0.98)</label>
-            <input id="setVnOpacity" type="number" step="0.05" min="0.4" max="0.98" value="0.86" style="width:100%;" />
-          </div>
-          <div>
-            <label class="field-label">Dialogue Font Size (px)</label>
-            <input id="setVnFontSize" type="number" step="0.5" min="13" max="22" value="15.5" style="width:100%;" />
-          </div>
-        </div>
-        <button id="btnApplyVnAppearance" class="btn-emerald" style="align-self:flex-start;">Apply Visual Novel Styling</button>
-      </div>
-
-      <div class="panel-card">
-        <div class="panel-title">
-          <span>✍️ Author's Note / Director Steering (Slot [7])</span>
-          <button id="btnSaveAuthorsNoteSettings" class="btn-emerald">Save Author's Note</button>
-        </div>
-        <textarea id="settingsAuthorsNote" rows="4" style="width:100%;">${appState.authorsNote || ""}</textarea>
+      <div class="settings-layout">
+        <nav class="settings-section-nav" role="tablist" aria-label="Settings sections">
+          <button id="settingsTabProviders" type="button" role="tab" data-settings-tab="providers" aria-controls="settingsTabContent" aria-selected="${activeSettingsTab === "providers"}" tabindex="${activeSettingsTab === "providers" ? "0" : "-1"}">🔌 API / Providers</button>
+          <button id="settingsTabAppearance" type="button" role="tab" data-settings-tab="appearance" aria-controls="settingsTabContent" aria-selected="${activeSettingsTab === "appearance"}" tabindex="${activeSettingsTab === "appearance" ? "0" : "-1"}">🎨 Appearance</button>
+          <button id="settingsTabRoleplay" type="button" role="tab" data-settings-tab="roleplay" aria-controls="settingsTabContent" aria-selected="${activeSettingsTab === "roleplay"}" tabindex="${activeSettingsTab === "roleplay" ? "0" : "-1"}">✍️ Roleplay</button>
+        </nav>
+        <main id="settingsTabContent" class="settings-tab-content" role="tabpanel" aria-labelledby="settingsTab${activeSettingsTab.charAt(0).toUpperCase()}${activeSettingsTab.slice(1)}"></main>
       </div>
     </div>
   `;
 
-  document.getElementById("btnApplyVnAppearance").addEventListener("click", () => {
-    const op = document.getElementById("setVnOpacity").value;
-    const fs = document.getElementById("setVnFontSize").value;
-    document.documentElement.style.setProperty("--vn-box-opacity", op);
-    document.documentElement.style.setProperty("--vn-font-size", `${fs}px`);
-    setStatus("⚙️ Applied Visual Novel textbox styling");
+  const settingsTabs = [...vp.querySelectorAll("[data-settings-tab]")];
+  settingsTabs.forEach((button, index) => {
+    button.addEventListener("click", () => {
+      activeSettingsTab = button.getAttribute("data-settings-tab");
+      renderAll();
+      document.querySelector(`[data-settings-tab="${activeSettingsTab}"]`)?.focus();
+    });
+    button.addEventListener("keydown", (event) => {
+      let nextIndex;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (index + 1) % settingsTabs.length;
+      else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + settingsTabs.length) % settingsTabs.length;
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = settingsTabs.length - 1;
+      else return;
+      event.preventDefault();
+      activeSettingsTab = settingsTabs[nextIndex].getAttribute("data-settings-tab");
+      renderAll();
+      document.querySelector(`[data-settings-tab="${activeSettingsTab}"]`)?.focus();
+    });
   });
 
+  const content = vp.querySelector("#settingsTabContent");
+  if (activeSettingsTab === "providers") {
+    renderProviderSettingsView(content);
+  } else if (activeSettingsTab === "appearance") {
+    renderAppearanceSettingsView(content);
+  } else {
+    renderRoleplaySettingsView(content);
+  }
+}
+
+function renderAppearanceSettingsView(vp) {
+  if (!appearanceModule) {
+    vp.innerHTML = `<div class="panel-card">Appearance controls are loading. Please try again.</div>`;
+    return;
+  }
+  appearancePreferences = appearancePreferences || appearanceModule.loadAppearancePreferences();
+  const prefs = appearancePreferences;
+  const colorRows = APPEARANCE_COLOR_FIELDS.map(({ key, label, pair }) => `
+    <div class="appearance-color-row">
+      <span class="appearance-color-label">
+        <strong>${label}</strong>
+        <small>Used for ${pair}</small>
+      </span>
+      <input type="color" value="${prefs.colors[key]}" data-appearance-color="${key}" aria-label="${label} color" />
+      <input type="text" id="appearance-${key}-hex" value="${prefs.colors[key]}" data-appearance-hex="${key}" pattern="^#[0-9A-Fa-f]{6}$" maxlength="7" aria-label="${label} hex value" aria-describedby="appearance-${key}-error" />
+      <button type="button" class="appearance-reset-color" data-reset-color="${key}" aria-label="Reset ${label} to preset color">Reset</button>
+      <span id="appearance-${key}-error" class="appearance-color-error" data-color-error="${key}" hidden>Use #RRGGBB</span>
+    </div>
+  `).join("");
+
+  vp.innerHTML = `
+    <div class="appearance-settings">
+      <div class="settings-subheading">
+        <div><h2>Appearance</h2><p>Preview and tune the colors and reading scale used by WorldForge.</p></div>
+        <button type="button" id="btnResetAppearance">Reset to WorldForge Emerald</button>
+      </div>
+
+      <section class="panel-card appearance-presets-card" aria-labelledby="appearancePresetHeading">
+        <div class="panel-title"><span id="appearancePresetHeading">Theme preset</span></div>
+        <div class="appearance-preset-row">
+          <label class="field-label" for="appearancePreset">Choose a starting palette</label>
+          <select id="appearancePreset">
+            <option value="emerald" ${prefs.theme === "emerald" ? "selected" : ""}>WorldForge Emerald</option>
+            <option value="graphite" ${prefs.theme === "graphite" ? "selected" : ""}>Graphite</option>
+            <option value="high-contrast" ${prefs.theme === "high-contrast" ? "selected" : ""}>High Contrast</option>
+            <option value="custom" ${prefs.theme === "custom" ? "selected" : ""}>Custom</option>
+          </select>
+          <span id="appearanceSaveState" class="small-muted" role="status" aria-live="polite">${appearancePreferencesPersisted === false ? "Applied for this session; browser storage is unavailable" : appearancePreferencesPersisted === true ? "Saved in this browser" : "Changes save in this browser"}</span>
+        </div>
+      </section>
+
+      <div class="appearance-editor-grid">
+        <section class="panel-card appearance-colors-card" aria-labelledby="appearanceColorsHeading">
+          <div class="panel-title"><span id="appearanceColorsHeading">Color roles</span></div>
+          <p class="small-muted">Edit a swatch or enter a six-digit hex color. Semantic success, warning, and error colors remain distinct.</p>
+          <div class="appearance-color-list">${colorRows}</div>
+        </section>
+
+        <div class="appearance-side-column">
+          <section class="panel-card appearance-scale-card" aria-labelledby="appearanceScaleHeading">
+            <div class="panel-title"><span id="appearanceScaleHeading">Text and dialogue</span></div>
+            <label class="appearance-range-row" for="appearanceFontScale">
+              <span>Interface scale</span><output id="appearanceFontScaleValue">${prefs.fontScale}%</output>
+              <input id="appearanceFontScale" type="range" min="90" max="125" step="5" value="${prefs.fontScale}" />
+            </label>
+            <label class="appearance-range-row" for="appearanceVnFontSize">
+              <span>Roleplay dialogue size</span><output id="appearanceVnFontSizeValue">${prefs.vnFontSize}px</output>
+              <input id="appearanceVnFontSize" type="range" min="13" max="22" step="0.5" value="${prefs.vnFontSize}" />
+            </label>
+            <label class="appearance-range-row" for="appearanceVnOpacity">
+              <span>Dialogue box opacity</span><output id="appearanceVnOpacityValue">${Math.round(prefs.vnBoxOpacity * 100)}%</output>
+              <input id="appearanceVnOpacity" type="range" min="0.4" max="0.98" step="0.02" value="${prefs.vnBoxOpacity}" />
+            </label>
+          </section>
+
+          <section class="panel-card appearance-preview-card" aria-labelledby="appearancePreviewHeading">
+            <div class="panel-title"><span id="appearancePreviewHeading">Live preview</span></div>
+            <div class="appearance-preview">
+              <div class="appearance-preview-panel">
+                <strong>WorldForge preview</strong>
+                <p>Primary text, <span class="preview-secondary">supporting text</span>, and <span class="preview-emphasis">emphasis</span>.</p>
+                <button type="button" class="btn-emerald">Primary action</button>
+                <div class="appearance-preview-states" aria-label="Control states">
+                  <button type="button" class="preview-state-selected">Selected</button>
+                  <button type="button" class="preview-state-hover">Hover</button>
+                  <button type="button" class="preview-state-focus" aria-label="Keyboard focus state example">Focus</button>
+                  <button type="button" disabled>Disabled</button>
+                </div>
+              </div>
+              <div class="appearance-preview-dialog-backdrop">
+                <div class="appearance-preview-dialog">
+                  <strong>Dialog surface</strong>
+                  <p>Modal surface over the selected dimmed backdrop.</p>
+                </div>
+              </div>
+              <div class="appearance-preview-vn">
+                <strong class="preview-speaker">Daphne Greengrass</strong>
+                <p>“A preview of roleplay dialogue, so you can check readability before returning to the story.”</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel-card appearance-contrast-card" aria-labelledby="appearanceContrastHeading">
+            <div class="panel-title"><span id="appearanceContrastHeading">Contrast check</span></div>
+            <p class="small-muted">Checks the main text, input, dialogue, accent, and focus pairs shown here; this guide is not a full accessibility audit.</p>
+            <ul id="appearanceContrastResults" class="appearance-contrast-list" aria-live="polite"></ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const saveAndPreview = () => {
+    const colors = { ...appearancePreferences.colors };
+    vp.querySelectorAll("[data-appearance-hex]").forEach((input) => {
+      const key = input.getAttribute("data-appearance-hex");
+      if (/^#[0-9a-f]{6}$/i.test(input.value)) {
+        colors[key] = input.value.toLowerCase();
+        input.setAttribute("aria-invalid", "false");
+        const error = vp.querySelector(`[data-color-error="${key}"]`);
+        if (error) error.hidden = true;
+      } else {
+        input.setAttribute("aria-invalid", "true");
+        const error = vp.querySelector(`[data-color-error="${key}"]`);
+        if (error) error.hidden = false;
+      }
+    });
+    vp.querySelectorAll("[data-appearance-color]").forEach((input) => {
+      colors[input.getAttribute("data-appearance-color")] = input.value.toLowerCase();
+    });
+    const validHex = [...vp.querySelectorAll("[data-appearance-hex]")].every((input) => /^#[0-9a-f]{6}$/i.test(input.value));
+    if (!validHex) return;
+
+    appearancePreferences = appearanceModule.normalizeAppearancePreferences({
+      ...appearancePreferences,
+      theme: "custom",
+      colors,
+      fontScale: Number(document.getElementById("appearanceFontScale").value),
+      vnFontSize: Number(document.getElementById("appearanceVnFontSize").value),
+      vnBoxOpacity: Number(document.getElementById("appearanceVnOpacity").value),
+    });
+    const persisted = saveAppearanceAndApply(appearancePreferences);
+    const preset = document.getElementById("appearancePreset");
+    if (preset) preset.value = "custom";
+    document.getElementById("appearanceSaveState").textContent = persisted
+      ? "Saved in this browser"
+      : "Applied for this session; browser storage is unavailable";
+    document.getElementById("appearanceFontScaleValue").textContent = `${appearancePreferences.fontScale}%`;
+    document.getElementById("appearanceVnFontSizeValue").textContent = `${appearancePreferences.vnFontSize}px`;
+    document.getElementById("appearanceVnOpacityValue").textContent = `${Math.round(appearancePreferences.vnBoxOpacity * 100)}%`;
+    updateAppearanceContrast(vp, appearancePreferences);
+  };
+
+  vp.querySelectorAll("[data-appearance-color]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const hexInput = vp.querySelector(`[data-appearance-hex="${input.getAttribute("data-appearance-color")}"]`);
+      if (hexInput) hexInput.value = input.value;
+      saveAndPreview();
+    });
+  });
+  vp.querySelectorAll("[data-appearance-hex]").forEach((input) => {
+    input.addEventListener("input", () => {
+      if (!/^#[0-9a-f]{6}$/i.test(input.value)) {
+        input.setAttribute("aria-invalid", "true");
+        const error = vp.querySelector(`[data-color-error="${input.getAttribute("data-appearance-hex")}"]`);
+        if (error) error.hidden = false;
+        return;
+      }
+      input.setAttribute("aria-invalid", "false");
+      const error = vp.querySelector(`[data-color-error="${input.getAttribute("data-appearance-hex")}"]`);
+      if (error) error.hidden = true;
+      const colorInput = vp.querySelector(`[data-appearance-color="${input.getAttribute("data-appearance-hex")}"]`);
+      if (colorInput) colorInput.value = input.value;
+      saveAndPreview();
+    });
+  });
+
+  vp.querySelectorAll("[data-reset-color]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.getAttribute("data-reset-color");
+      const next = appearanceModule.resetAppearanceColor(appearancePreferences, key);
+      const color = next.colors[key];
+      const persisted = saveAppearanceAndApply(next);
+      const picker = vp.querySelector(`[data-appearance-color="${key}"]`);
+      const hex = vp.querySelector(`[data-appearance-hex="${key}"]`);
+      if (picker) picker.value = color;
+      if (hex) hex.value = color;
+      const preset = document.getElementById("appearancePreset");
+      if (preset) preset.value = "custom";
+      document.getElementById("appearanceSaveState").textContent = persisted
+        ? "Saved in this browser"
+        : "Applied for this session; browser storage is unavailable";
+      updateAppearanceContrast(vp, appearancePreferences);
+    });
+  });
+
+  ["appearanceFontScale", "appearanceVnFontSize", "appearanceVnOpacity"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", saveAndPreview);
+  });
+
+  document.getElementById("appearancePreset").addEventListener("change", (event) => {
+    if (event.target.value === "custom") return;
+    appearancePreferences = appearanceModule.applyAppearancePreset(event.target.value, appearancePreferences);
+    const persisted = saveAppearanceAndApply(appearancePreferences);
+    renderSettingsView(document.getElementById("mainViewport"));
+    if (!persisted) setStatus("Palette applied for this session, but browser storage is unavailable");
+  });
+
+  document.getElementById("btnResetAppearance").addEventListener("click", () => {
+    appearancePreferences = appearanceModule.getAppearancePreset("emerald");
+    const persisted = saveAppearanceAndApply(appearancePreferences);
+    renderSettingsView(document.getElementById("mainViewport"));
+    setStatus(persisted ? "Appearance reset to WorldForge Emerald" : "Appearance reset for this session; browser storage is unavailable");
+  });
+
+  updateAppearanceContrast(vp, prefs);
+}
+
+function updateAppearanceContrast(root, preferences) {
+  if (!appearanceModule) return;
+  const checks = [
+    { label: "Primary text / app background", foregroundKey: "textPrimary", backgroundKey: "canvas", minimum: 4.5 },
+    { label: "Primary text / panel", foregroundKey: "textPrimary", backgroundKey: "panel", minimum: 4.5 },
+    { label: "Primary text / elevated surface", foregroundKey: "textPrimary", backgroundKey: "elevated", minimum: 4.5 },
+    { label: "Primary text / dialog surface", foregroundKey: "textPrimary", backgroundKey: "dialog", minimum: 4.5 },
+    { label: "Primary text / input surface", foregroundKey: "textPrimary", backgroundKey: "input", minimum: 4.5 },
+    { label: "Secondary text / panel", foregroundKey: "textSecondary", backgroundKey: "panel", minimum: 4.5 },
+    { label: "Muted text / panel", foregroundKey: "textMuted", backgroundKey: "panel", minimum: 4.5 },
+    { label: "Metadata text / panel", foregroundKey: "textDim", backgroundKey: "panel", minimum: 4.5 },
+    { label: "Accent links / app background", foregroundKey: "accent", backgroundKey: "canvas", minimum: 4.5 },
+    { label: "Accent hover / app background", foregroundKey: "accentHover", backgroundKey: "canvas", minimum: 4.5 },
+    { label: "Button label / emphasis", foregroundKey: null, backgroundKey: "accent", minimum: 4.5 },
+    { label: "Input border / input surface", foregroundKey: "inputBorder", backgroundKey: "input", minimum: 3 },
+    { label: "Keyboard focus / app background", foregroundKey: "focusRing", backgroundKey: "canvas", minimum: 3 },
+    { label: "Roleplay dialogue / dialogue surface", foregroundKey: "dialogueText", backgroundKey: "dialogueSurface", minimum: 4.5 },
+    { label: "Speaker text / dialogue surface", foregroundKey: "speakerText", backgroundKey: "dialogueSurface", minimum: 4.5 },
+  ];
+  const list = root.querySelector("#appearanceContrastResults");
+  if (!list) return;
+  list.innerHTML = checks.map((check) => {
+    const background = preferences.colors[check.backgroundKey];
+    const foreground = check.foregroundKey
+      ? preferences.colors[check.foregroundKey]
+      : appearanceModule.accessibleTextColor(background);
+    const ratio = appearanceModule.contrastRatio(foreground, background);
+    const passes = ratio >= check.minimum;
+    const restoreButton = !passes && check.foregroundKey
+      ? `<button type="button" data-restore-contrast="${check.foregroundKey}" data-contrast-background="${check.backgroundKey}" aria-label="Restore accessible ${check.label.toLowerCase()} color">Restore accessible color</button>`
+      : "";
+    return `<li class="${passes ? "contrast-pass" : "contrast-warning"}"><span>${passes ? "✓ Pass" : "⚠ Warning"} · ${check.label}</span><strong>${ratio}:1${passes ? "" : ` — below ${check.minimum}:1`}</strong>${restoreButton}</li>`;
+  }).join("");
+
+  list.querySelectorAll("[data-restore-contrast]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.getAttribute("data-restore-contrast");
+      const background = preferences.colors[button.getAttribute("data-contrast-background")];
+      const replacement = appearanceModule.accessibleTextColor(background);
+      const next = appearanceModule.normalizeAppearancePreferences({
+        ...preferences,
+        theme: "custom",
+        colors: { ...preferences.colors, [key]: replacement },
+      });
+      const persisted = saveAppearanceAndApply(next);
+      const colorPicker = root.querySelector(`[data-appearance-color="${key}"]`);
+      const hexInput = root.querySelector(`[data-appearance-hex="${key}"]`);
+      if (colorPicker) colorPicker.value = replacement;
+      if (hexInput) hexInput.value = replacement;
+      const preset = root.querySelector("#appearancePreset");
+      if (preset) preset.value = "custom";
+      const savedState = root.querySelector("#appearanceSaveState");
+      if (savedState) savedState.textContent = persisted
+        ? "Saved in this browser"
+        : "Applied for this session; browser storage is unavailable";
+      updateAppearanceContrast(root, appearancePreferences);
+    });
+  });
+}
+
+function renderRoleplaySettingsView(vp) {
+  vp.innerHTML = `
+    <div class="roleplay-settings">
+      <div class="settings-subheading"><div><h2>Active roleplay</h2><p>These controls affect the selected world/session, not global appearance.</p></div></div>
+      <section class="panel-card">
+        <div class="panel-title">
+          <span>✍️ Author’s Note / Director Steering (Slot [7])</span>
+          <button id="btnSaveAuthorsNoteSettings" class="btn-emerald">Save Author’s Note</button>
+        </div>
+        <label for="settingsAuthorsNote" class="field-label">Author’s Note text for the active roleplay</label>
+        <textarea id="settingsAuthorsNote" rows="5" style="width:100%;">${appState.authorsNote || ""}</textarea>
+      </section>
+    </div>
+  `;
   document.getElementById("btnSaveAuthorsNoteSettings").addEventListener("click", async () => {
     appState = await api("/api/world/update", "POST", {
       authorsNote: document.getElementById("settingsAuthorsNote").value,
     });
-    setStatus("✍️ Updated Author's Note");
+    setStatus("Updated active roleplay Author’s Note");
     renderAll();
   });
+}
+
+function renderConnectionsView(vp) {
+  activeSettingsTab = "providers";
+  currentView = "settings";
+  renderSettingsView(vp);
 }
 
 // ============================================================================
 // Initialization & Top Navbar Bindings
 // ============================================================================
 window.addEventListener("DOMContentLoaded", async () => {
+  try {
+    appearanceModule = await import("/appearance-preferences.js");
+    let appearanceStorage = null;
+    try {
+      appearanceStorage = window.localStorage;
+    } catch {
+      appearanceStorage = null;
+    }
+    const storageState = appearanceModule.inspectAppearanceStorage(appearanceStorage);
+    appearancePreferencesPersisted = !storageState.available ? false : storageState.hasSavedPreferences ? true : null;
+    appearancePreferences = appearanceModule.loadAppearancePreferences(appearanceStorage);
+    appearanceModule.applyAppearancePreferences(document.documentElement, appearancePreferences);
+  } catch (error) {
+    console.warn("Appearance preferences could not be loaded; using the default theme.", error);
+  }
   appState = await api("/api/state");
 
   document.getElementById("navBrandHome").addEventListener("click", () => switchView("dashboard"));

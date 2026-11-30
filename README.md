@@ -29,7 +29,7 @@ cd worldforge-rp
 npm start
 ```
 
-Open **<http://127.0.0.1:4321>**. To restart the server automatically when files change during development, run `npm run dev` instead.
+Open **<http://127.0.0.1:4321>**. The server binds to loopback, so it is intended for use on this computer rather than as a network-hosted service. To restart the server automatically when files change during development, run `npm run dev` instead.
 
 ### First session
 
@@ -38,7 +38,7 @@ Open **<http://127.0.0.1:4321>**. To restart the server automatically when files
 3. Start a roleplay session and submit an action in the chat composer. Use the time controls when you want to advance the simulation without a normal story turn.
 4. Open **Lorebooks** to create a book or import SillyTavern World Info. Attach it to a World Card to make its entries available during play.
 
-For live AI, open **API & Voice Connections**, select OpenRouter or NanoGPT, enter a provider token and model, then save. Image and speech generation are optional and require their own provider configuration. Without a text-provider key, WorldForge uses its offline simulation mode.
+For live AI, open **Settings → API / Providers**, select OpenRouter or NanoGPT, enter a provider token and model, then save. Use **Test text connection** to send a short request (which may incur a small provider charge). Image and speech generation are optional and require their own provider configuration. The **Appearance** section lets you adjust text, panel/dialogue colors, emphasis, and interface scale; preferences stay in the current browser. Without a text-provider key, WorldForge uses its offline simulation mode.
 
 ## Your data and API keys
 
@@ -57,6 +57,7 @@ prompts/            Editable system, post-history, and agent prompts
 schemas/            JSON schemas for world and event data
 data/               Local user library (created at runtime; not committed)
 tests/              Engine tests and isolated HTTP API end-to-end tests
+docs/               Settings-screen product and UX specification
 server.ts           Local HTTP server and application entry point
 PROJECT.md          Detailed design notes, prompt architecture, and schemas
 ```

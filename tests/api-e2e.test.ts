@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 
 const BASE = process.env.WORLD_FORGE_BASE_URL ?? "http://127.0.0.1:4321";
 
@@ -19,7 +20,61 @@ async function runApiE2ETests() {
   const initialState = await req("/api/state", "GET");
   assert.equal(initialState.availableWorlds.length, 0, "Zero pre-installed worlds by default");
   assert.equal(initialState.lorebooksLibrary.length, 0, "Zero pre-installed lorebooks by default");
-  console.log("✅ [PASS] API 0: Clean Boot (Zero unrequested worlds or lorebooks)");
+  const providerOrigin = new URL(BASE).origin;
+  const crossOriginResponse = await fetch(`${BASE}/api/providers/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://attacker.example" },
+    body: JSON.stringify({ provider: "openrouter" }),
+  });
+  assert.equal(crossOriginResponse.status, 403, "Cross-origin pages cannot trigger provider checks");
+  assert.equal((await crossOriginResponse.json()).code, "origin_not_allowed");
+  const sameOriginResponse = await fetch(`${BASE}/api/providers/test`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: providerOrigin },
+    body: JSON.stringify({ provider: "openrouter" }),
+  });
+  assert.equal(sameOriginResponse.status, 200);
+  assert.equal((await sameOriginResponse.json()).code, "offline_test_mode");
+  const missingKeyTest = await req("/api/providers/test", "POST", { provider: "nanogpt" });
+  assert.equal(missingKeyTest.ok, false, "Offline API tests never reach external providers");
+  assert.equal(missingKeyTest.code, "offline_test_mode");
+  const missingImageKeyTest = await req("/api/providers/test", "POST", { provider: "graydient" });
+  assert.equal(missingImageKeyTest.ok, false);
+  assert.equal(missingImageKeyTest.code, "offline_test_mode");
+
+  const redirectServer = http.createServer((_request: http.IncomingMessage, response: http.ServerResponse) => {
+    response.writeHead(302, { Location: "http://127.0.0.1:1/should-not-be-followed" });
+    response.end();
+  });
+  await new Promise<void>((resolve) => redirectServer.listen(0, "127.0.0.1", resolve));
+  const redirectAddress = redirectServer.address();
+  assert.ok(redirectAddress && typeof redirectAddress !== "string");
+  try {
+    const comfyCheck = await req("/api/providers/test", "POST", {
+      provider: "comfyui",
+      endpoint: `http://127.0.0.1:${redirectAddress.port}`,
+    });
+    assert.equal(comfyCheck.ok, false);
+    assert.equal(comfyCheck.status, 302, "ComfyUI connection checks do not follow redirects");
+  } finally {
+    await new Promise<void>((resolve) => redirectServer.close(() => resolve()));
+  }
+
+  const separatedImageKeys = await req("/api/providers/update", "POST", {
+    graydientApiKey: "graydient-e2e-placeholder",
+    falApiKey: "fal-e2e-placeholder",
+  });
+  assert.equal(separatedImageKeys.providerSettings.hasGraydientKey, true);
+  assert.equal(separatedImageKeys.providerSettings.hasFalKey, true);
+  assert.equal(separatedImageKeys.providerSettings.graydientApiKey, "•••SET•••");
+  assert.equal(separatedImageKeys.providerSettings.falApiKey, "•••SET•••");
+  const clearedImageKeys = await req("/api/providers/update", "POST", {
+    clearGraydientKey: true,
+    clearFalKey: true,
+  });
+  assert.equal(clearedImageKeys.providerSettings.hasGraydientKey, false);
+  assert.equal(clearedImageKeys.providerSettings.hasFalKey, false);
+  console.log("✅ [PASS] API 0: Clean Boot, Masked Provider Keys & Key Removal");
 
   // 1. Create a Lorebook in Lorebook Studio & Add Entries
   const lbCreate = await req("/api/lorebook/create", "POST", {

@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node --watch --experimental-strip-types server.ts",
     "start": "node --experimental-strip-types server.ts",
-    "test:unit": "node --experimental-strip-types tests/mvp-verification.test.ts && node --experimental-strip-types tests/time-engine.test.ts && node --experimental-strip-types tests/npc-input.test.ts && node --experimental-strip-types tests/npc-factory.test.ts",
+    "test:unit": "node --experimental-strip-types tests/mvp-verification.test.ts && node --experimental-strip-types tests/time-engine.test.ts && node --experimental-strip-types tests/npc-input.test.ts && node --experimental-strip-types tests/npc-factory.test.ts && node --experimental-strip-types tests/llm-provider.test.ts && node --experimental-strip-types tests/provider-test-key.test.ts && node --experimental-strip-types tests/graydient-connection-timeout.test.ts && node tests/appearance-preferences.test.mjs",
     "test:api": "node tests/run-api-e2e.mjs",
     "test": "npm run test:unit && npm run test:api"
   }
