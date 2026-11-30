@@ -115,7 +115,8 @@ export async function callLLM(params: {
     headers["X-Title"] = "WorldForge RP";
   }
 
-  const doRequest = async (includeResponseFormat: boolean) => {
+  const effectiveMaxTokens = Math.max(config.maxTokens ?? 8192, 16384);
+  const doRequest = async (includeResponseFormat: boolean, includeReasoningEffort = true) => {
     return fetch(url, {
       method: "POST",
       headers,
@@ -123,22 +124,26 @@ export async function callLLM(params: {
         model: config.model,
         messages: formattedMessages,
         temperature: config.temperature ?? 0.75,
-        max_tokens: config.maxTokens ?? 2048,
+        max_tokens: effectiveMaxTokens,
+        ...(includeReasoningEffort ? { reasoning_effort: "low" } : {}),
         ...(includeResponseFormat ? { response_format: { type: "json_object" } } : {}),
       }),
     });
   };
 
-  let response = await doRequest(Boolean(jsonMode));
+  let response = await doRequest(Boolean(jsonMode), true);
 
-  // Many NanoGPT / OpenRouter models reject response_format: { type: "json_object" } with HTTP 400.
-  if (!response.ok && jsonMode && response.status === 400) {
+  // If a model rejects response_format or reasoning_effort with HTTP 400, retry cleanly without the unsupported parameter.
+  if (!response.ok && response.status === 400) {
     globalLlmLogger?.({
       level: "warn",
       category: "LLM-RETRY",
-      message: `[${label}] ${config.provider.toUpperCase()} (${config.model}) returned HTTP 400 with response_format=json_object; retrying with prompt-level JSON extraction...`,
+      message: `[${label}] ${config.provider.toUpperCase()} (${config.model}) returned HTTP 400; retrying with standard parameters...`,
     });
-    response = await doRequest(false);
+    response = await doRequest(false, true);
+    if (!response.ok && response.status === 400) {
+      response = await doRequest(false, false);
+    }
   }
 
   const elapsedMs = Date.now() - startedAt;
@@ -162,10 +167,19 @@ export async function callLLM(params: {
   }
 
   const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{ message?: { content?: string; reasoning?: string; reasoning_content?: string } }>;
   };
 
-  const content = data.choices?.[0]?.message?.content ?? "";
+  let content = (data.choices?.[0]?.message?.content ?? "").trim();
+  if ((!content || content === "{}") && jsonMode) {
+    const rawReason =
+      data.choices?.[0]?.message?.reasoning || data.choices?.[0]?.message?.reasoning_content || "";
+    const firstBrace = rawReason.indexOf("{");
+    const lastBrace = rawReason.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      content = rawReason.slice(firstBrace, lastBrace + 1);
+    }
+  }
   globalLlmLogger?.({
     level: "info",
     category: "LLM-RES",

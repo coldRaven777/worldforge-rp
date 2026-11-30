@@ -927,11 +927,11 @@ function renderOffscreenWorldModalContent() {
   const btnAddLoc = document.getElementById("btnAddOffscreenLocationModal");
   if (btnAddLoc) {
     btnAddLoc.addEventListener("click", async () => {
-      const location = prompt("Enter new Off-Screen Location name (e.g. Ministry of Magic — Atrium / Malfoy Manor):");
+      const location = prompt("Enter new Off-Screen Location name:");
       if (!location || !location.trim()) return;
-      const npcName = prompt("Name of the primary NPC stationed at this location (e.g. Lucius Malfoy):") || "";
-      const faceclaim = npcName ? prompt(`Mandatory real actor/actress faceclaim for ${npcName}:`, "Jason Isaacs") || "Jason Isaacs" : "";
-      const agenda = prompt("What is their private off-screen agenda at this location?", `Advance secret maneuvers at ${location.trim()}`) || "";
+      const npcName = prompt("Name of the primary NPC stationed at this location:") || "";
+      const faceclaim = npcName ? prompt(`Mandatory real actor/actress faceclaim for ${npcName}:`) || "" : "";
+      const agenda = prompt("What is their private off-screen agenda at this location?", `Advance operations at ${location.trim()}`) || "";
       const resp = await api("/api/offscreen/simulate", "POST", {
         location: location.trim(),
         npcName: npcName.trim(),
@@ -1414,14 +1414,14 @@ function renderNpcSocialModalContent() {
   const btnSpawn = document.getElementById("btnSocialSpawnNpc");
   if (btnSpawn) {
     btnSpawn.addEventListener("click", async () => {
-      const name = prompt("Enter New Character Full Name:", "Sirius Black");
+      const name = prompt("Enter New Character Full Name:");
       if (!name) return;
-      const faceclaim = prompt("Enter Mandatory Real Actor Faceclaim:", "Gary Oldman") || "Gary Oldman";
+      const faceclaim = prompt("Enter Mandatory Real Actor/Actress Faceclaim:") || "";
       appState = await api("/api/npc/crud", "POST", {
         action: "create",
         npc: {
           name,
-          age: 31,
+          age: 30,
           gender: "male",
           faceclaim,
           location_state: {
@@ -3081,11 +3081,11 @@ function renderWorldCardsManagerView(vp) {
       ? worldCards.find((c) => c.id === editingWorldCardId) || worldCards[0] || world
       : null;
   const isEditing = worldCardsMode === "edit" && Boolean(targetBlueprint);
-  const editCard = isEditing ? targetBlueprint : world;
+  const editCard = isEditing ? targetBlueprint : null;
   const p = isEditing ? editCard.protagonist || {} : {};
   const v = isEditing
-    ? editCard.tracked_variables || { ingame_datetime: "31-07-1991, 23:55", day_of_week: "Wednesday", custom: {} }
-    : { ingame_datetime: "31-07-1991, 23:55", day_of_week: "Wednesday", custom: {} };
+    ? editCard.tracked_variables || { ingame_datetime: "", day_of_week: "", custom: {} }
+    : { ingame_datetime: "", day_of_week: "", custom: {} };
 
   if (isEditing && draftCustomVars.length === 0 && v.custom && Object.keys(v.custom).length > 0) {
     draftCustomVars = Object.entries(v.custom).map(([key, val]) => {
@@ -3106,7 +3106,7 @@ function renderWorldCardsManagerView(vp) {
         <div>
           <button id="btnBackToWorldsList" style="margin-bottom:8px;font-size:12px;">← Back to World Cards Library</button>
           <h1 class="dash-title">${isEditing ? `✏️ Edit World Card: "${editCard.name}"` : "✨ Create New World Card"}</h1>
-          <p class="dash-subtitle">Define your universe description, tracked variables, protagonist permanent identity, and opening First Message.</p>
+          <p class="dash-subtitle">Define your universe description, tracked variables, protagonist permanent identity, and opening First Message. The LLM will automatically generate Present NPCs, Off-Screen Locations, and Off-Screen Actors directly from your roleplay!</p>
         </div>
         <div style="display:flex;gap:10px;">
           ${
@@ -3124,29 +3124,29 @@ function renderWorldCardsManagerView(vp) {
         <div class="form-grid-3">
           <div>
             <label class="field-label">World Name</label>
-            <input id="nwName" value="${isEditing ? (editCard.name || "").replace(/"/g, "&quot;") : ""}" placeholder="e.g., Spider-Man Noir 1933 / Cyberpunk 2077 / Custom Universe" style="width:100%;" />
+            <input id="nwName" value="${isEditing ? (editCard.name || "").replace(/"/g, "&quot;") : ""}" placeholder="Enter world title..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Starting In-Game Date &amp; Time (DD-MM-YYYY, HH:MM)</label>
-            <input id="nwDatetime" value="${v.ingame_datetime || "31-07-1991, 23:55"}" style="width:100%;" />
+            <input id="nwDatetime" value="${isEditing ? (v.ingame_datetime || "") : ""}" placeholder="DD-MM-YYYY, HH:MM (or leave blank to infer)" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Day of Week</label>
-            <input id="nwDayOfWeek" value="${v.day_of_week || "Wednesday"}" style="width:100%;" />
+            <input id="nwDayOfWeek" value="${isEditing ? (v.day_of_week || "") : ""}" placeholder="Monday, Tuesday, etc." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Macro Location (City / Region / Country)</label>
-            <input id="nwMacroLoc" value="${isEditing ? (v.macro_location || "").replace(/"/g, "&quot;") : ""}" placeholder="e.g., UK" style="width:100%;" />
+            <input id="nwMacroLoc" value="${isEditing ? (v.macro_location || "").replace(/"/g, "&quot;") : ""}" placeholder="City, region, or country..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Starting Micro Location (Room / Specific Spot)</label>
-            <input id="nwMicroLoc" value="${isEditing ? (v.micro_location || "").replace(/"/g, "&quot;") : ""}" placeholder="e.g., The hut in the rock" style="width:100%;" />
+            <input id="nwMicroLoc" value="${isEditing ? (v.micro_location || "").replace(/"/g, "&quot;") : ""}" placeholder="Specific room or starting spot..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Initial Scene Weather, Lighting &amp; Materials</label>
-            <input id="nwWeather" value="${isEditing ? (v.weather || "").replace(/"/g, "&quot;") : ""}" placeholder="e.g., Raging sea storm" style="width:100%;" />
+            <input id="nwWeather" value="${isEditing ? (v.weather || "").replace(/"/g, "&quot;") : ""}" placeholder="Weather, lighting &amp; atmosphere..." style="width:100%;" />
           </div>
         </div>
         <div>
@@ -3155,7 +3155,7 @@ function renderWorldCardsManagerView(vp) {
         </div>
         <div>
           <label class="field-label">World Simulation Rules &amp; Knowledge Gates</label>
-          <textarea id="nwRules" rows="3" style="width:100%;" placeholder="Define magic/physics laws, cultural baselines, or lore gates...">${isEditing ? editCard.world_rules || "" : ""}</textarea>
+          <textarea id="nwRules" rows="3" style="width:100%;" placeholder="Define setting laws, cultural baselines, or lore gates...">${isEditing ? editCard.world_rules || "" : ""}</textarea>
         </div>
         <div>
           <label class="field-label">Opening First Message (Scene #0 Prose)</label>
@@ -3170,58 +3170,58 @@ function renderWorldCardsManagerView(vp) {
           <span class="pill-tag emerald">Age &amp; Garments Are Dynamic Variables — Not Hardcoded!</span>
         </div>
         <div class="small-muted">
-          Only define the protagonist's permanent identity here. <strong>Age</strong> is a tracked variable that advances over time as dates/years pass, and <strong>Garments &amp; Accessories</strong> are extracted automatically from your Opening First Message and updated dynamically every turn by the Visual &amp; Variable Agents as clothes change in the story.
+          Only define the protagonist's permanent identity here. <strong>Age</strong> is a tracked variable that advances over time as dates/years pass, and <strong>Garments, Accessories, Present NPCs &amp; Off-Screen World Locations</strong> are extracted and generated automatically by the LLM from your World Description and Opening First Message.
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Protagonist Full Name</label>
-            <input id="nwProtName" value="${isEditing ? p.name : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
+            <input id="nwProtName" value="${isEditing ? (p.name || "") : ""}" placeholder="Protagonist full name..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">POV Anchor</label>
-            <input id="nwPovAnchor" value="${isEditing ? p.pov_anchor : ""}" placeholder="e.g., Caroline Potter" style="width:100%;" />
+            <input id="nwPovAnchor" value="${isEditing ? (p.pov_anchor || "") : ""}" placeholder="POV character name..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Mandatory Real-Actor Faceclaim</label>
-            <input id="nwFaceclaim" value="${isEditing ? p.faceclaim : ""}" placeholder="e.g., Abigail Cowen (auto-adds (younger) when minor)" style="width:100%;" />
+            <input id="nwFaceclaim" value="${isEditing ? (p.faceclaim || "") : ""}" placeholder="Real actor or actress name..." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Gender</label>
-            <input id="nwProtGender" value="${p.gender || "female"}" style="width:100%;" />
+            <input id="nwProtGender" value="${isEditing ? (p.gender || "") : ""}" placeholder="Gender..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Ethnicity / Skin Color</label>
-            <input id="nwProtEthnicity" value="${p.ethnicity || "white British"}" style="width:100%;" />
+            <input id="nwProtEthnicity" value="${isEditing ? (p.ethnicity || "") : ""}" placeholder="Ethnicity / skin tone..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Base Height &amp; Build</label>
-            <input id="nwHeightBuild" value="${p.height_build || "short, slim"}" style="width:100%;" />
+            <input id="nwHeightBuild" value="${isEditing ? (p.height_build || "") : ""}" placeholder="Height &amp; build..." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Hair (Length, Colour &amp; Style)</label>
-            <input id="nwHair" value="${p.hair || "long, auburn, silky hair"}" style="width:100%;" />
+            <input id="nwHair" value="${isEditing ? (p.hair || "") : ""}" placeholder="Hair length, style &amp; color..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Eyes</label>
-            <input id="nwEyes" value="${p.eyes || "green eyes"}" style="width:100%;" />
+            <input id="nwEyes" value="${isEditing ? (p.eyes || "") : ""}" placeholder="Eye color &amp; shape..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Permanent Distinguishing Marks / Scars</label>
-            <input id="nwMarks" value="${p.distinguishing_marks || "none"}" style="width:100%;" />
+            <input id="nwMarks" value="${isEditing ? (p.distinguishing_marks || "") : ""}" placeholder="Distinguishing marks, glasses, or scars..." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-2" style="margin-top:8px;">
           <div>
             <label class="field-label">a) Protagonist Description / Backstory (Injected into Slot [2] Context)</label>
-            <textarea id="nwProtDesc" rows="3" placeholder="Describe who the protagonist is, their background, upbringing, and role in the world..." style="width:100%;">${p.description || ""}</textarea>
+            <textarea id="nwProtDesc" rows="3" placeholder="Describe who the protagonist is, their background, upbringing, and role in the world..." style="width:100%;">${isEditing ? (p.description || "") : ""}</textarea>
           </div>
           <div>
             <label class="field-label">b) Protagonist Personality &amp; Demeanor (Injected into Slot [2] Context)</label>
-            <textarea id="nwProtPers" rows="3" placeholder="Describe the protagonist's temperament, traits, habits, and baseline demeanor..." style="width:100%;">${p.personality || ""}</textarea>
+            <textarea id="nwProtPers" rows="3" placeholder="Describe the protagonist's temperament, traits, habits, and baseline demeanor..." style="width:100%;">${isEditing ? (p.personality || "") : ""}</textarea>
           </div>
         </div>
       </div>
@@ -3416,21 +3416,21 @@ function renderWorldCardsManagerView(vp) {
 
     return {
       name: document.getElementById("nwName").value.trim() || "Custom World",
-      ingame_datetime: document.getElementById("nwDatetime").value.trim() || "31-07-1991, 23:55",
-      day_of_week: document.getElementById("nwDayOfWeek").value.trim() || "Wednesday",
-      macro_location: document.getElementById("nwMacroLoc").value.trim() || "Macro Location",
-      micro_location: document.getElementById("nwMicroLoc").value.trim() || "Starting Scene",
-      weather: document.getElementById("nwWeather").value.trim() || "Clear sky",
+      ingame_datetime: document.getElementById("nwDatetime").value.trim(),
+      day_of_week: document.getElementById("nwDayOfWeek").value.trim(),
+      macro_location: document.getElementById("nwMacroLoc").value.trim(),
+      micro_location: document.getElementById("nwMicroLoc").value.trim(),
+      weather: document.getElementById("nwWeather").value.trim(),
       description: document.getElementById("nwDesc").value,
       world_rules: document.getElementById("nwRules").value,
       first_message: document.getElementById("nwFirstMsg").value,
       protagonist_name: document.getElementById("nwProtName").value.trim() || "Protagonist",
-      pov_anchor: document.getElementById("nwPovAnchor").value.trim() || "the protagonist",
+      pov_anchor: document.getElementById("nwPovAnchor").value.trim() || document.getElementById("nwProtName").value.trim() || "the protagonist",
       protagonist_description: document.getElementById("nwProtDesc").value.trim(),
       protagonist_personality: document.getElementById("nwProtPers").value.trim(),
-      protagonist_faceclaim: document.getElementById("nwFaceclaim").value.trim() || "Abigail Cowen",
-      protagonist_gender: document.getElementById("nwProtGender").value.trim() || "female",
-      protagonist_ethnicity: document.getElementById("nwProtEthnicity").value.trim() || "European",
+      protagonist_faceclaim: document.getElementById("nwFaceclaim").value.trim(),
+      protagonist_gender: document.getElementById("nwProtGender").value.trim(),
+      protagonist_ethnicity: document.getElementById("nwProtEthnicity").value.trim(),
       height_build: document.getElementById("nwHeightBuild").value.trim(),
       hair: document.getElementById("nwHair").value.trim(),
       eyes: document.getElementById("nwEyes").value.trim(),
@@ -4181,12 +4181,6 @@ function renderConnectionsView(vp) {
   const selProvEl = document.getElementById("selLlmProvider");
   if (selProvEl) {
     selProvEl.addEventListener("change", () => {
-      const modelInput = document.getElementById("inputChatModel");
-      if (selProvEl.value === "nanogpt" && modelInput.value === "google/gemini-2.5-flash") {
-        modelInput.value = "deepseek-ai/DeepSeek-V3-0324";
-      } else if (selProvEl.value === "openrouter" && modelInput.value === "deepseek-ai/DeepSeek-V3-0324") {
-        modelInput.value = "google/gemini-2.5-flash";
-      }
       saveProvidersFn();
     });
   }
