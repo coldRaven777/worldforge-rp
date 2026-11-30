@@ -2937,6 +2937,7 @@ function renderInspectorDrawer() {
 // VIEW 3: WORLD CARDS MANAGER (Library List Mode + Create/Edit Studio Mode)
 // ============================================================================
 let draftCustomVars = [];
+let draftWorldFormState = null;
 let worldCardsMode = "list"; // "list" | "edit" | "create"
 
 function renderWorldCardsManagerView(vp) {
@@ -3007,6 +3008,7 @@ function renderWorldCardsManagerView(vp) {
 
     document.getElementById("btnOpenCreateWorldForm").addEventListener("click", () => {
       draftCustomVars = [];
+      draftWorldFormState = null;
       editingWorldCardId = null;
       worldCardsMode = "create";
       renderWorldCardsManagerView(vp);
@@ -3016,6 +3018,7 @@ function renderWorldCardsManagerView(vp) {
     if (btnEmpty) {
       btnEmpty.addEventListener("click", () => {
         draftCustomVars = [];
+        draftWorldFormState = null;
         editingWorldCardId = null;
         worldCardsMode = "create";
         renderWorldCardsManagerView(vp);
@@ -3036,6 +3039,7 @@ function renderWorldCardsManagerView(vp) {
       btn.addEventListener("click", () => {
         editingWorldCardId = btn.getAttribute("data-card-id");
         draftCustomVars = [];
+        draftWorldFormState = null;
         worldCardsMode = "edit";
         renderWorldCardsManagerView(vp);
       });
@@ -3087,6 +3091,37 @@ function renderWorldCardsManagerView(vp) {
     ? editCard.tracked_variables || { ingame_datetime: "", day_of_week: "", custom: {} }
     : { ingame_datetime: "", day_of_week: "", custom: {} };
 
+  if (!draftWorldFormState) {
+    draftWorldFormState = {
+      name: isEditing ? editCard.name || "" : "",
+      ingame_datetime: isEditing ? v.ingame_datetime || "" : "",
+      day_of_week: isEditing ? v.day_of_week || "" : "",
+      macro_location: isEditing ? v.macro_location || "" : "",
+      micro_location: isEditing ? v.micro_location || "" : "",
+      weather: isEditing ? v.weather || "" : "",
+      description: isEditing ? editCard.description || "" : "",
+      world_rules: isEditing ? editCard.world_rules || "" : "",
+      first_message: isEditing ? editCard.first_message || "" : "",
+      protagonist_name: isEditing ? p.name || "" : "",
+      pov_anchor: isEditing ? p.pov_anchor || "" : "",
+      faceclaim: isEditing ? p.faceclaim || "" : "",
+      gender: isEditing ? p.gender || "" : "",
+      ethnicity: isEditing ? p.ethnicity || "" : "",
+      height_build: isEditing ? p.height_build || "" : "",
+      hair: isEditing ? p.hair || "" : "",
+      eyes: isEditing ? p.eyes || "" : "",
+      distinguishing_marks: isEditing ? p.distinguishing_marks || "" : "",
+      protagonist_description: isEditing ? p.description || "" : "",
+      protagonist_personality: isEditing ? p.personality || "" : "",
+      attachedLorebookIds: isEditing
+        ? (lorebooksLibrary || [])
+            .filter((lb) => (editCard.lorebooks || []).some((b) => b.id === lb.id || b.name === lb.name))
+            .map((lb) => lb.id)
+        : [],
+    };
+  }
+  const df = draftWorldFormState;
+
   if (isEditing && draftCustomVars.length === 0 && v.custom && Object.keys(v.custom).length > 0) {
     draftCustomVars = Object.entries(v.custom).map(([key, val]) => {
       const def = (editCard.variable_definitions || []).find((d) => d.key === `custom.${key}` || d.key === key);
@@ -3124,42 +3159,42 @@ function renderWorldCardsManagerView(vp) {
         <div class="form-grid-3">
           <div>
             <label class="field-label">World Name</label>
-            <input id="nwName" value="${isEditing ? (editCard.name || "").replace(/"/g, "&quot;") : ""}" placeholder="Enter world title..." style="width:100%;" />
+            <input id="nwName" value="${(df.name || "").replace(/"/g, "&quot;")}" placeholder="Enter world title..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Starting In-Game Date &amp; Time (DD-MM-YYYY, HH:MM)</label>
-            <input id="nwDatetime" value="${isEditing ? (v.ingame_datetime || "") : ""}" placeholder="DD-MM-YYYY, HH:MM (or leave blank to infer)" style="width:100%;" />
+            <input id="nwDatetime" value="${(df.ingame_datetime || "").replace(/"/g, "&quot;")}" placeholder="DD-MM-YYYY, HH:MM (or leave blank to infer)" style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Day of Week</label>
-            <input id="nwDayOfWeek" value="${isEditing ? (v.day_of_week || "") : ""}" placeholder="Monday, Tuesday, etc." style="width:100%;" />
+            <input id="nwDayOfWeek" value="${(df.day_of_week || "").replace(/"/g, "&quot;")}" placeholder="Monday, Tuesday, etc." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Macro Location (City / Region / Country)</label>
-            <input id="nwMacroLoc" value="${isEditing ? (v.macro_location || "").replace(/"/g, "&quot;") : ""}" placeholder="City, region, or country..." style="width:100%;" />
+            <input id="nwMacroLoc" value="${(df.macro_location || "").replace(/"/g, "&quot;")}" placeholder="City, region, or country..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Starting Micro Location (Room / Specific Spot)</label>
-            <input id="nwMicroLoc" value="${isEditing ? (v.micro_location || "").replace(/"/g, "&quot;") : ""}" placeholder="Specific room or starting spot..." style="width:100%;" />
+            <input id="nwMicroLoc" value="${(df.micro_location || "").replace(/"/g, "&quot;")}" placeholder="Specific room or starting spot..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Initial Scene Weather, Lighting &amp; Materials</label>
-            <input id="nwWeather" value="${isEditing ? (v.weather || "").replace(/"/g, "&quot;") : ""}" placeholder="Weather, lighting &amp; atmosphere..." style="width:100%;" />
+            <input id="nwWeather" value="${(df.weather || "").replace(/"/g, "&quot;")}" placeholder="Weather, lighting &amp; atmosphere..." style="width:100%;" />
           </div>
         </div>
         <div>
           <label class="field-label">World Description &amp; Premise</label>
-          <textarea id="nwDesc" rows="3" style="width:100%;" placeholder="Describe the universe, setting history, tone, and overarching premise...">${isEditing ? editCard.description || "" : ""}</textarea>
+          <textarea id="nwDesc" rows="3" style="width:100%;" placeholder="Describe the universe, setting history, tone, and overarching premise...">${df.description || ""}</textarea>
         </div>
         <div>
           <label class="field-label">World Simulation Rules &amp; Knowledge Gates</label>
-          <textarea id="nwRules" rows="3" style="width:100%;" placeholder="Define setting laws, cultural baselines, or lore gates...">${isEditing ? editCard.world_rules || "" : ""}</textarea>
+          <textarea id="nwRules" rows="3" style="width:100%;" placeholder="Define setting laws, cultural baselines, or lore gates...">${df.world_rules || ""}</textarea>
         </div>
         <div>
           <label class="field-label">Opening First Message (Scene #0 Prose)</label>
-          <textarea id="nwFirstMsg" rows="4" style="width:100%;" placeholder="Write the opening sensory scene that begins the roleplay...">${isEditing ? editCard.first_message || "" : ""}</textarea>
+          <textarea id="nwFirstMsg" rows="4" style="width:100%;" placeholder="Write the opening sensory scene that begins the roleplay...">${df.first_message || ""}</textarea>
         </div>
       </div>
 
@@ -3175,53 +3210,53 @@ function renderWorldCardsManagerView(vp) {
         <div class="form-grid-3">
           <div>
             <label class="field-label">Protagonist Full Name</label>
-            <input id="nwProtName" value="${isEditing ? (p.name || "") : ""}" placeholder="Protagonist full name..." style="width:100%;" />
+            <input id="nwProtName" value="${(df.protagonist_name || "").replace(/"/g, "&quot;")}" placeholder="Protagonist full name..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">POV Anchor</label>
-            <input id="nwPovAnchor" value="${isEditing ? (p.pov_anchor || "") : ""}" placeholder="POV character name..." style="width:100%;" />
+            <input id="nwPovAnchor" value="${(df.pov_anchor || "").replace(/"/g, "&quot;")}" placeholder="POV character name..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Mandatory Real-Actor Faceclaim</label>
-            <input id="nwFaceclaim" value="${isEditing ? (p.faceclaim || "") : ""}" placeholder="Real actor or actress name..." style="width:100%;" />
+            <input id="nwFaceclaim" value="${(df.faceclaim || "").replace(/"/g, "&quot;")}" placeholder="Real actor or actress name..." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Gender</label>
-            <input id="nwProtGender" value="${isEditing ? (p.gender || "") : ""}" placeholder="Gender..." style="width:100%;" />
+            <input id="nwProtGender" value="${(df.gender || "").replace(/"/g, "&quot;")}" placeholder="Gender..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Ethnicity / Skin Color</label>
-            <input id="nwProtEthnicity" value="${isEditing ? (p.ethnicity || "") : ""}" placeholder="Ethnicity / skin tone..." style="width:100%;" />
+            <input id="nwProtEthnicity" value="${(df.ethnicity || "").replace(/"/g, "&quot;")}" placeholder="Ethnicity / skin tone..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Base Height &amp; Build</label>
-            <input id="nwHeightBuild" value="${isEditing ? (p.height_build || "") : ""}" placeholder="Height &amp; build..." style="width:100%;" />
+            <input id="nwHeightBuild" value="${(df.height_build || "").replace(/"/g, "&quot;")}" placeholder="Height &amp; build..." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-3">
           <div>
             <label class="field-label">Hair (Length, Colour &amp; Style)</label>
-            <input id="nwHair" value="${isEditing ? (p.hair || "") : ""}" placeholder="Hair length, style &amp; color..." style="width:100%;" />
+            <input id="nwHair" value="${(df.hair || "").replace(/"/g, "&quot;")}" placeholder="Hair length, style &amp; color..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Eyes</label>
-            <input id="nwEyes" value="${isEditing ? (p.eyes || "") : ""}" placeholder="Eye color &amp; shape..." style="width:100%;" />
+            <input id="nwEyes" value="${(df.eyes || "").replace(/"/g, "&quot;")}" placeholder="Eye color &amp; shape..." style="width:100%;" />
           </div>
           <div>
             <label class="field-label">Permanent Distinguishing Marks / Scars</label>
-            <input id="nwMarks" value="${isEditing ? (p.distinguishing_marks || "") : ""}" placeholder="Distinguishing marks, glasses, or scars..." style="width:100%;" />
+            <input id="nwMarks" value="${(df.distinguishing_marks || "").replace(/"/g, "&quot;")}" placeholder="Distinguishing marks, glasses, or scars..." style="width:100%;" />
           </div>
         </div>
         <div class="form-grid-2" style="margin-top:8px;">
           <div>
             <label class="field-label">a) Protagonist Description / Backstory (Injected into Slot [2] Context)</label>
-            <textarea id="nwProtDesc" rows="3" placeholder="Describe who the protagonist is, their background, upbringing, and role in the world..." style="width:100%;">${isEditing ? (p.description || "") : ""}</textarea>
+            <textarea id="nwProtDesc" rows="3" placeholder="Describe who the protagonist is, their background, upbringing, and role in the world..." style="width:100%;">${df.protagonist_description || ""}</textarea>
           </div>
           <div>
             <label class="field-label">b) Protagonist Personality &amp; Demeanor (Injected into Slot [2] Context)</label>
-            <textarea id="nwProtPers" rows="3" placeholder="Describe the protagonist's temperament, traits, habits, and baseline demeanor..." style="width:100%;">${isEditing ? (p.personality || "") : ""}</textarea>
+            <textarea id="nwProtPers" rows="3" placeholder="Describe the protagonist's temperament, traits, habits, and baseline demeanor..." style="width:100%;">${df.protagonist_personality || ""}</textarea>
           </div>
         </div>
       </div>
@@ -3230,7 +3265,7 @@ function renderWorldCardsManagerView(vp) {
       <div class="panel-card">
         <div class="panel-title">
           <span>3. 📊 Tracked Variables (Extracted &amp; Updated Over Time by Agents)</span>
-          <button id="btnAddCustomVarRow" class="btn">+ Add Custom Tracked Variable</button>
+          <button id="btnAddCustomVarRow" type="button" class="btn">+ Add Custom Tracked Variable</button>
         </div>
         <div class="small-muted">
           The Variable Updater Agent &amp; Visual Agent automatically extract and update these dynamic variables over time from your First Message and every turn:
@@ -3245,49 +3280,14 @@ function renderWorldCardsManagerView(vp) {
           </div>
         </div>
 
-        <div id="customVarsBuilderList" style="display:flex;flex-direction:column;gap:10px;">
-          ${
-            draftCustomVars.length === 0
-              ? `<div class="small-muted" style="padding:10px;background:var(--surface-1);border-radius:6px;">No custom variables added yet. Click <strong>+ Add Custom Tracked Variable</strong> to define world-specific counters, flags, or custom qualitative ladders.</div>`
-              : draftCustomVars
-                  .map(
-                    (cv, idx) => `
-                  <div class="form-grid-3" style="background:var(--surface-1);padding:10px;border-radius:8px;border:1px solid var(--border-subtle);align-items:end;">
-                    <div>
-                      <label class="field-label">Variable Name / Key</label>
-                      <input class="cv-key" data-idx="${idx}" value="${cv.key}" placeholder="e.g. galleons or corruption" style="width:100%;" />
-                    </div>
-                    <div>
-                      <label class="field-label">Type &amp; Initial Value / Ladder Rungs</label>
-                      <div style="display:flex;gap:6px;">
-                        <select class="cv-type" data-idx="${idx}">
-                          <option value="number" ${cv.type === "number" ? "selected" : ""}>Number</option>
-                          <option value="string" ${cv.type === "string" ? "selected" : ""}>String</option>
-                          <option value="ladder" ${cv.type === "ladder" ? "selected" : ""}>Qualitative Ladder</option>
-                          <option value="boolean" ${cv.type === "boolean" ? "selected" : ""}>Boolean</option>
-                        </select>
-                        <input class="cv-val" data-idx="${idx}" value="${cv.initialValue}" placeholder="Initial value (e.g. 50)" style="flex:1;" />
-                      </div>
-                    </div>
-                    <div style="display:flex;gap:6px;">
-                      <div style="flex:1;">
-                        <label class="field-label">Agent Update Rule</label>
-                        <input class="cv-rule" data-idx="${idx}" value="${cv.rule}" placeholder="When should the Variable Agent update this?" style="width:100%;" />
-                      </div>
-                      <button class="btn-del-cv" data-idx="${idx}" style="color:#f87171;">✕</button>
-                    </div>
-                  </div>`
-                  )
-                  .join("")
-          }
-        </div>
+        <div id="customVarsBuilderList" style="display:flex;flex-direction:column;gap:10px;"></div>
       </div>
 
       <!-- 4. ATTACH LOREBOOKS FROM LIBRARY -->
       <div class="panel-card">
         <div class="panel-title">
           <span>4. 📖 Attach Lorebooks to This World Card</span>
-          <button id="btnGoToLorebooksFromWorld" style="font-size:11.5px;padding:4px 10px;">Open Lorebook Studio →</button>
+          <button id="btnGoToLorebooksFromWorld" type="button" style="font-size:11.5px;padding:4px 10px;">Open Lorebook Studio →</button>
         </div>
         ${
           (lorebooksLibrary || []).length === 0
@@ -3295,7 +3295,7 @@ function renderWorldCardsManagerView(vp) {
             : `<div style="display:flex;gap:12px;flex-wrap:wrap;">
                 ${lorebooksLibrary
                   .map((lb) => {
-                    const isAttached = (world.lorebooks || []).some((b) => b.name === lb.name);
+                    const isAttached = (df.attachedLorebookIds || []).includes(lb.id);
                     return `<label class="small-muted" style="background:var(--surface-1);padding:8px 12px;border-radius:6px;border:1px solid var(--border-std);">
                       <input type="checkbox" class="chk-attach-lb" value="${lb.id}" ${isAttached ? "checked" : ""} />
                       <strong>${lb.name}</strong> (${Object.keys(lb.entries || {}).length} entries)
@@ -3308,9 +3308,43 @@ function renderWorldCardsManagerView(vp) {
     </div>
   `;
 
+  // Sync main form fields into draftWorldFormState on any input/change so nothing is ever lost!
+  const syncDraftWorldFormFromDom = () => {
+    if (!draftWorldFormState) return;
+    draftWorldFormState.name = document.getElementById("nwName")?.value || "";
+    draftWorldFormState.ingame_datetime = document.getElementById("nwDatetime")?.value || "";
+    draftWorldFormState.day_of_week = document.getElementById("nwDayOfWeek")?.value || "";
+    draftWorldFormState.macro_location = document.getElementById("nwMacroLoc")?.value || "";
+    draftWorldFormState.micro_location = document.getElementById("nwMicroLoc")?.value || "";
+    draftWorldFormState.weather = document.getElementById("nwWeather")?.value || "";
+    draftWorldFormState.description = document.getElementById("nwDesc")?.value || "";
+    draftWorldFormState.world_rules = document.getElementById("nwRules")?.value || "";
+    draftWorldFormState.first_message = document.getElementById("nwFirstMsg")?.value || "";
+    draftWorldFormState.protagonist_name = document.getElementById("nwProtName")?.value || "";
+    draftWorldFormState.pov_anchor = document.getElementById("nwPovAnchor")?.value || "";
+    draftWorldFormState.faceclaim = document.getElementById("nwFaceclaim")?.value || "";
+    draftWorldFormState.gender = document.getElementById("nwProtGender")?.value || "";
+    draftWorldFormState.ethnicity = document.getElementById("nwProtEthnicity")?.value || "";
+    draftWorldFormState.height_build = document.getElementById("nwHeightBuild")?.value || "";
+    draftWorldFormState.hair = document.getElementById("nwHair")?.value || "";
+    draftWorldFormState.eyes = document.getElementById("nwEyes")?.value || "";
+    draftWorldFormState.distinguishing_marks = document.getElementById("nwMarks")?.value || "";
+    draftWorldFormState.protagonist_description = document.getElementById("nwProtDesc")?.value || "";
+    draftWorldFormState.protagonist_personality = document.getElementById("nwProtPers")?.value || "";
+    draftWorldFormState.attachedLorebookIds = Array.from(
+      vp.querySelectorAll(".chk-attach-lb:checked")
+    ).map((el) => el.value);
+  };
+
+  vp.querySelectorAll("input, textarea, select").forEach((el) => {
+    el.addEventListener("input", syncDraftWorldFormFromDom);
+    el.addEventListener("change", syncDraftWorldFormFromDom);
+  });
+
   const btnBackToList = document.getElementById("btnBackToWorldsList");
   if (btnBackToList) {
     btnBackToList.addEventListener("click", () => {
+      draftWorldFormState = null;
       worldCardsMode = "list";
       renderWorldCardsManagerView(vp);
     });
@@ -3336,8 +3370,72 @@ function renderWorldCardsManagerView(vp) {
     });
   };
 
+  // Re-render ONLY #customVarsBuilderList when adding/removing custom variables so the rest of the form is untouched!
+  const renderCustomVarsListOnly = () => {
+    const listEl = document.getElementById("customVarsBuilderList");
+    if (!listEl) return;
+    listEl.innerHTML =
+      draftCustomVars.length === 0
+        ? `<div class="small-muted" style="padding:10px;background:var(--surface-1);border-radius:6px;">No custom variables added yet. Click <strong>+ Add Custom Tracked Variable</strong> to define world-specific counters, flags, or custom qualitative ladders.</div>`
+        : draftCustomVars
+            .map(
+              (cv, idx) => `
+              <div class="form-grid-3" style="background:var(--surface-1);padding:10px;border-radius:8px;border:1px solid var(--border-subtle);align-items:end;">
+                <div>
+                  <label class="field-label">Variable Name / Key</label>
+                  <input class="cv-key" data-idx="${idx}" value="${(cv.key || "").replace(/"/g, "&quot;")}" placeholder="Variable key..." style="width:100%;" />
+                </div>
+                <div>
+                  <label class="field-label">Type &amp; Initial Value / Ladder Rungs</label>
+                  <div style="display:flex;gap:6px;">
+                    <select class="cv-type" data-idx="${idx}">
+                      <option value="number" ${cv.type === "number" ? "selected" : ""}>Number</option>
+                      <option value="string" ${cv.type === "string" ? "selected" : ""}>String</option>
+                      <option value="ladder" ${cv.type === "ladder" ? "selected" : ""}>Qualitative Ladder</option>
+                      <option value="boolean" ${cv.type === "boolean" ? "selected" : ""}>Boolean</option>
+                    </select>
+                    <input class="cv-val" data-idx="${idx}" value="${(cv.initialValue || "").replace(/"/g, "&quot;")}" placeholder="Initial value..." style="flex:1;" />
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <div style="flex:1;">
+                    <label class="field-label">Agent Update Rule</label>
+                    <input class="cv-rule" data-idx="${idx}" value="${(cv.rule || "").replace(/"/g, "&quot;")}" placeholder="When should the Variable Agent update this?" style="width:100%;" />
+                  </div>
+                  <button type="button" class="btn-del-cv" data-idx="${idx}" style="color:#f87171;">✕</button>
+                </div>
+              </div>`
+            )
+            .join("");
+
+    listEl.querySelectorAll("input, select").forEach((el) => {
+      el.addEventListener("input", syncCustomVarsFromDom);
+      el.addEventListener("change", syncCustomVarsFromDom);
+    });
+
+    listEl.querySelectorAll(".btn-del-cv").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncCustomVarsFromDom();
+        syncDraftWorldFormFromDom();
+        const idx = Number(btn.getAttribute("data-idx"));
+        const varKey = draftCustomVars[idx]?.key || `Variable #${idx + 1}`;
+        openConfirmDeleteModal({
+          title: `Delete Custom Variable "${varKey}"?`,
+          message: `Are you sure you want to remove the tracked variable "${varKey}" from this World Card?`,
+          onConfirm: () => {
+            draftCustomVars.splice(idx, 1);
+            renderCustomVarsListOnly();
+          },
+        });
+      });
+    });
+  };
+
+  renderCustomVarsListOnly();
+
   document.getElementById("btnAddCustomVarRow").addEventListener("click", () => {
     syncCustomVarsFromDom();
+    syncDraftWorldFormFromDom();
     draftCustomVars.push({
       key: `custom_var_${draftCustomVars.length + 1}`,
       type: "number",
@@ -3345,26 +3443,12 @@ function renderWorldCardsManagerView(vp) {
       rungs: "",
       rule: "Updated by Variable Agent when changed in scene.",
     });
-    renderWorldCardsManagerView(vp);
-  });
-
-  vp.querySelectorAll(".btn-del-cv").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      syncCustomVarsFromDom();
-      const idx = Number(btn.getAttribute("data-idx"));
-      const varKey = draftCustomVars[idx]?.key || `Variable #${idx + 1}`;
-      openConfirmDeleteModal({
-        title: `Delete Custom Variable "${varKey}"?`,
-        message: `Are you sure you want to remove the tracked variable "${varKey}" from this World Card?`,
-        onConfirm: () => {
-          draftCustomVars.splice(idx, 1);
-          renderWorldCardsManagerView(vp);
-        },
-      });
-    });
+    renderCustomVarsListOnly();
   });
 
   document.getElementById("btnGoToLorebooksFromWorld").addEventListener("click", () => {
+    syncCustomVarsFromDom();
+    syncDraftWorldFormFromDom();
     switchView("lorebooks");
   });
 
@@ -3444,6 +3528,9 @@ function renderWorldCardsManagerView(vp) {
   document.getElementById("btnCreateWorldSubmit").addEventListener("click", async () => {
     setStatus("🧠 Extracting initial variables, age, garments & NPCs from First Message...");
     const payload = collectWorldFormPayload();
+    draftWorldFormState = null;
+    draftCustomVars = [];
+    worldCardsMode = "list";
     appState = await api("/api/world/create", "POST", { ...payload, startImmediately: true });
     setStatus(`🌍 Created & launched World Card "${appState.world.name}"`);
     switchView("vn");
@@ -3455,6 +3542,8 @@ function renderWorldCardsManagerView(vp) {
       btnUpdate.disabled = true;
       btnUpdate.textContent = "⏳ Saving World Card...";
       const payload = collectWorldFormPayload();
+      draftWorldFormState = null;
+      draftCustomVars = [];
       appState = await api("/api/world/update", "POST", {
         worldCardId: editCard.id,
         name: payload.name,
